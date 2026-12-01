@@ -5,6 +5,7 @@ bistatic
 Bruniquel
 CDSE('s)?
 codecov
+COGs
 conda
 configs?
 coregistered
@@ -31,6 +32,7 @@ Martigny
 mosaicking
 namespace
 nodata
+OPERA('s)?
 pixi
 Pluggable
 proselint
@@ -52,6 +54,7 @@ sinc
 SLC('s)?
 Smale
 snake_case
+SNAP('s)?
 snowcovers
 snowpack
 Strozzi

@@ -3758,7 +3758,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.1" },
     { name = "ruff", specifier = ">=0.16" },
     { name = "types-geopandas", specifier = ">=1.1" },
-    { name = "vale", specifier = "==3.19.0.0" },
+    { name = "vale", specifier = "==3.28.1.0" },
 ]
 docs = [
     { name = "great-docs", extras = ["svg"], specifier = ">=0.17" },
@@ -4081,15 +4081,15 @@ wheels = [
 
 [[package]]
 name = "universal-pathlib"
-version = "0.3.10"
+version = "0.3.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fsspec" },
     { name = "pathlib-abc" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3d/6e/d997a70ee8f4c61f9a7e2f4f8af721cf072a3326848fc881b05187e52558/universal_pathlib-0.3.10.tar.gz", hash = "sha256:4487cbc90730a48cfb64f811d99e14b6faed6d738420cd5f93f59f48e6930bfb", size = 261110, upload-time = "2026-02-22T14:40:58.87Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/12/5e/d77774773ae2deabe479c7a1c742ee15ec94d37923aca0cbfbfd2121bf07/universal_pathlib-0.3.11.tar.gz", hash = "sha256:097c3542596a55e3dfef6f97c0c90a0665280c378c35c4eeed6f8917c8819eb7", size = 295322, upload-time = "2026-11-24T19:22:45.707Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/1a/5d9a402b39ec892d856bbdd9db502ff73ce28cdf4aff72eb1ce1d6843506/universal_pathlib-0.3.10-py3-none-any.whl", hash = "sha256:dfaf2fb35683d2eb1287a3ed7b215e4d6016aa6eaf339c607023d22f90821c66", size = 83528, upload-time = "2026-02-22T14:40:57.316Z" },
+    { url = "https://files.pythonhosted.org/packages/26/3f/a08d3b134340ad4e0edc2f1042d3e0e869ca047cb625bb1fa2c2072be605/universal_pathlib-0.3.11-py3-none-any.whl", hash = "sha256:1b62ec635ba808022eb776a65e57b7534d582286460ab872fcae2ea9fa785bcd", size = 89744, upload-time = "2026-11-24T19:22:44.404Z" },
 ]
 
 [[package]]
@@ -4112,11 +4112,11 @@ wheels = [
 
 [[package]]
 name = "vale"
-version = "3.19.0.0"
+version = "3.28.1.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d8/ab/ed0a4b871b6ac0abcfa61ce0c488d542e292bcdb8c3d19ff4ad5846ecc41/vale-3.19.0.0.tar.gz", hash = "sha256:d28640a3ce353c65a9a0f6138d9384ea6fc3523dc1152df36203cd7321acc618", size = 5377, upload-time = "2026-08-31T08:46:58.32Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ea/59/3e0223bffde56e581c31c58bfdf891c25ba46053f7da4b1c93a174015dd4/vale-3.28.1.0.tar.gz", hash = "sha256:6dcaa00f54e58d13038e560ba048257ce79f940044e2c5324973425bb81f6753", size = 5915, upload-time = "2026-11-23T08:49:37.394Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b1/8a/92d794d09077e9e5c1adb1815c18df2401114c99ff105232755fd5bd1a9d/vale-3.19.0.0-py3-none-any.whl", hash = "sha256:91e434be465e11ef35956c0485e4409b56cf934023da5363dd31d4a8a760aeb0", size = 5941, upload-time = "2026-08-31T08:46:57.282Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/7d/774ae234a45889669948d55f547a22534d92c1ce08815738f5c8ea909c4b/vale-3.28.1.0-py3-none-any.whl", hash = "sha256:f5bc23262cf106bf9b58a2f5c2d78632f6f2d82c3561b42531d2f1457b7a053f", size = 6382, upload-time = "2026-11-23T08:49:36.497Z" },
 ]
 
 [[package]]

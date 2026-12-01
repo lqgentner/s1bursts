@@ -6,7 +6,7 @@ guide-section: "Background"
 # Products and bands
 
 Every product is a GeoTIFF, described in Python by a small metadata record. The
-record holds the product's identity, such as burst, date and type, and
+record contains the product's identity, such as burst, date and type, and
 `FileManager.get_product_path()` turns it into the file's location. This page
 describes what the files contain.
 

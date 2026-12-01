@@ -76,7 +76,7 @@ dev = [
     "ruff>=0.16",
     "types-geopandas>=1.1",
     # Exact pin, so the prose check reports the same alerts locally and in CI.
-    "vale==3.19.0.0",
+    "vale==3.28.1.0",
 ]
 # Scientific cross-validation against OPERA RTC-S1 and ASF HyP3. Kept out of
 # `dev` because it is only needed to run `pytest -m validation` or regenerate
