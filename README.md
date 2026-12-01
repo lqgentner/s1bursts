@@ -94,6 +94,16 @@ points to the latest release. Zenodo lists a DOI for each version, and
 [`CITATION.cff`](https://github.com/lqgentner/s1bursts/blob/main/CITATION.cff)
 holds the citation metadata.
 
+s1bursts produced [GLACE Alps](https://source.coop/giuz/glace-alps), annual
+coherence and backscatter composites of the European Alps. The paper describing
+the dataset, including local resolution weighting of coherence, is under review
+in *Scientific Data*. If you use the compositing method, please also cite the
+preprint:
+
+> Gentner, L. Q., Piermattei, L., & Wulf, H. (2026). *Annual Sentinel-1 coherence
+> and backscatter composites of the European Alps for glacier mapping* [Preprint].
+> EarthArXiv. https://doi.org/10.31223/X5NV66
+
 ## License
 
 [MIT](https://github.com/lqgentner/s1bursts/blob/main/LICENSE)

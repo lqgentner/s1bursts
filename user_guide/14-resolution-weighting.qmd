@@ -7,8 +7,10 @@ guide-section: "Background"
 
 Local resolution weighting (LRW) combines acquisitions pixel by pixel and gives
 more weight to the acquisitions that resolve the terrain more finely at that
-pixel. s1bursts follows Small et al. (2022)[^small] and applies the method to
-backscatter and coherence alike.
+pixel. s1bursts follows Small (2012)[^small2012] and Small et al. (2022)[^small],
+who described the method for backscatter. Gentner et al. (2026)[^glace] describe
+the extension to coherence and validate the composites' suitability for glacier
+mapping in the Swiss Alps.
 
 ## Why mountains need it
 
@@ -79,7 +81,15 @@ geometry only, not the accuracy of the measured value. With a median or
 quantile, it is still the weighted mean from [The weights](#the-weights), so it describes the weighting
 rather than the acquisitions that supplied each value.
 
+[^small2012]: Small, D. (2012). SAR backscatter multitemporal compositing via
+    local resolution weighting. *2012 IEEE International Geoscience and Remote
+    Sensing Symposium*, 4521–4524. <https://doi.org/10.1109/IGARSS.2012.6350465>
+
 [^small]: Small, D., Rohner, C., Miranda, N., Ruetschi, M., & Schaepman, M. E.
     (2022). Wide-area analysis-ready radar backscatter composites. *IEEE
     Transactions on Geoscience and Remote Sensing*, 60, 5201814.
     <https://doi.org/10.1109/TGRS.2021.3055562>
+
+[^glace]: Gentner, L. Q., Piermattei, L., & Wulf, H. (2026). Annual Sentinel-1
+    coherence and backscatter composites of the European Alps for glacier
+    mapping [Preprint]. EarthArXiv. <https://doi.org/10.31223/X5NV66>
