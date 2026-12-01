@@ -126,8 +126,8 @@ Passing the full product list to each square would give the same composites, sin
 product outside a square contributes nothing to it, but each product would be
 read once per square.
 
-Some squares cannot be composed, because of their own data. A square that no
-burst reached in the time window has no products, so the loop skips it. A
+Some squares cannot be composed, because of their own data. A square without
+a burst in the time window has no products, so the loop skips it. A
 burst footprint can also overlap a square without a valid pixel in it, and if
 that holds for all products of a square, the call raises an
 `EmptyCompositeError`. Such an error concerns one square and is a

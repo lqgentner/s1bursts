@@ -13,7 +13,7 @@ SNAP problems s1bursts corrects, and how the supported SNAP versions differ.
 
 Each product runs through a fixed chain of SNAP operators, called a processing
 graph. s1bursts builds the graph from the product's settings object, so the
-settings decide which steps run and with which parameters. The RTC backscatter
+settings determine which steps run and with which parameters. The RTC backscatter
 graph has eight steps with the default settings:
 
 | Step | What it does | Settings |

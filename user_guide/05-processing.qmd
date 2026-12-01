@@ -28,11 +28,11 @@ rtc = processor.create_backscatter(bursts, crs="auto", config=RTCConfig(grid_spa
 Products are always projected in a WGS 84 / UTM zone. `crs="auto"` takes each
 burst's own zone, its `utm_zone`, which suits bursts used on their own, such as
 a time series: the zone depends only on the footprint, so every date of a burst
-lands in the same one. To fix the zone instead, pass it as a string, an EPSG
+falls in the same one. To fix the zone instead, pass it as a string, an EPSG
 code or a `pyproj.CRS`, such as `crs="EPSG:32632"` for zone 32 North.
 
-If you plan to [composite](compositing.qmd), choose the zone before processing:
-a composite accepts only products in the UTM zone and pixel size of its grid
+If you plan to [composite](compositing.qmd), choose the zone before processing,
+because a composite accepts only products in the UTM zone and pixel size of its grid
 square, so process them with `crs=square.crs`. Without `config`, the defaults
 apply, and they suit most uses.
 
