@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, patch
 import warnings
 
+from freezebase.raster import rasterio_open
 import numpy as np
 from pandas import Timestamp
 from pyproj import CRS
@@ -443,7 +444,7 @@ def _write_product(
     """Write a one-pixel stand-in of ``product`` as ``config`` would have made it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tags = product_tags.burst_metadata(product, config, snap_version=snap_version).tags
-    with rasterio.open(
+    with rasterio_open(
         path,
         "w",
         driver="GTiff",
@@ -456,7 +457,7 @@ def _write_product(
     ) as dst:
         dst.write(np.ones((1, 1, 1), dtype="float32"))
         if tagged:
-            dst.update_tags(**tags)
+            dst.update_tags(0, **tags)
 
 
 class TestSkipSettings:

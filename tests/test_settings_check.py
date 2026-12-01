@@ -90,7 +90,7 @@ def _write(path: Path, tags: dict[str, str] | None) -> Path:
     ) as dst:
         dst.write(np.ones((1, 1, 1), dtype="float32"))
         if tags:
-            dst.update_tags(**tags)
+            dst.update_tags(0, **tags)
     return path
 
 

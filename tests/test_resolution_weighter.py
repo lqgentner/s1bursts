@@ -10,6 +10,7 @@ import warnings as _warnings
 
 from affine import Affine
 from freezebase.mgrs import MGRSGeoBox
+from freezebase.raster import rasterio_open
 import numpy as np
 from pandas import Timestamp
 from pyproj import CRS
@@ -739,7 +740,7 @@ class TestSaveStatisticsAndChecksum:
         # pyrefly: ignore [bad-argument-type]
         result = weighter.compose_rtc_lrw([p1, p2], geobox, aggregation="mean")
 
-        with rasterio.open(fm.get_product_path(result)) as ds:
+        with rasterio_open(fm.get_product_path(result)) as ds:
             tags = ds.tags(1)
         minimum, maximum = float(tags["STATISTICS_MINIMUM"]), float(tags["STATISTICS_MAXIMUM"])
         assert minimum == pytest.approx(maximum)
@@ -760,7 +761,7 @@ class TestSaveStatisticsAndChecksum:
         # pyrefly: ignore [bad-argument-type]
         composite = weighter.compose_rtc_lrw([p1, p2], geobox, aggregation="mean", write_qa=True)
 
-        with rasterio.open(fm.get_product_path(composite, Layer.QA_NUM)) as ds:
+        with rasterio_open(fm.get_product_path(composite, Layer.QA_NUM)) as ds:
             tags = ds.tags(1)
         # Every pixel has p1's contribution, so num_obs is never the uint16
         # nodata sentinel 0 — every one of the 4 pixels is "valid".
@@ -868,7 +869,7 @@ def _write_raster(
         # A one-band burst product is coherence, which records its window.
         tags = _COH_WINDOW
     path.parent.mkdir(parents=True, exist_ok=True)
-    with rasterio.open(
+    with rasterio_open(
         path,
         "w",
         driver="GTiff",
@@ -884,7 +885,7 @@ def _write_raster(
             framed = np.pad(band.astype("float32"), pad, constant_values=1.0)
             dst.write(framed, index)
         if tags:
-            dst.update_tags(**tags)
+            dst.update_tags(0, **tags)
 
 
 def _rtc(date: str, orbit: int = 15, burst_id: int = 30346) -> RTCProduct:
@@ -970,7 +971,7 @@ class TestComposeRtcLrw:
 
         product = scene.weighter.compose_rtc_lrw([coarse, fine], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(product)) as src:
+        with rasterio_open(scene.manager.get_product_path(product)) as src:
             values = src.read(1)
             assert src.crs == _UTM32
             assert src.shape == (_TILE, _TILE)
@@ -1001,7 +1002,7 @@ class TestComposeRtcLrw:
             outputs = [result[0], result[1][1]] if isinstance(result, tuple) else [result]
             bands = []
             for output in outputs:
-                with rasterio.open(scene.manager.get_product_path(output)) as src:
+                with rasterio_open(scene.manager.get_product_path(output)) as src:
                     bands.append(src.read(1))
             written.append(bands)
 
@@ -1030,7 +1031,7 @@ class TestComposeRtcLrw:
         )
 
         assert scene.manager.get_product_path(composite).exists()
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
             assert src.dtypes[0] == "uint16"
             assert (src.read(1) == 2).all()
         assert scene.manager.get_product_path(composite, Layer.QA_CQM).exists()
@@ -1059,7 +1060,7 @@ class TestComposeRtcLrw:
             write_qa=True,
         )
 
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
             assert src.read(1) == pytest.approx(_full(1.6 / 3.0), rel=1e-6)
 
     def test_counts_only_observed_pixels_in_the_qa_layer(self, scene: _Scene) -> None:
@@ -1076,7 +1077,7 @@ class TestComposeRtcLrw:
             write_qa=True,
         )
 
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
             counts = src.read(1)
         assert counts[0, 0] == 1
         assert counts[1, 1] == 2
@@ -1100,7 +1101,7 @@ class TestComposeRtcLrw:
             write_qa=True,
         )
 
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
             counts = src.read(1)
         assert counts[0, 0] == 1
         assert counts[1, 1] == 2
@@ -1145,7 +1146,7 @@ class TestComposeRtcLrw:
 
         scene.weighter.compose_rtc_lrw(products, scene.geobox, overwrite=True)
 
-        with rasterio.open(path) as src:
+        with rasterio_open(path) as src:
             assert src.read(1) == pytest.approx(_full(3.0))
 
     def test_rejects_an_empty_product_collection(self, scene: _Scene) -> None:
@@ -1194,7 +1195,7 @@ class TestEmptyObservations:
 
         composite = scene.weighter.compose_rtc_lrw([empty, valid], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
         assert tags["CONTRIBUTING_OBSERVATIONS"] == "1"
         assert tags["FIRST_ACQUISITION_DATE"] == "2022-08-13"
@@ -1227,7 +1228,7 @@ class TestEmptyObservations:
             "mixed": (scene.manager, mixed),
             "single": (alone.manager, single),
         }.items():
-            with rasterio.open(manager.get_product_path(product)) as src:
+            with rasterio_open(manager.get_product_path(product)) as src:
                 tags[name] = src.tags()
         for key in ("FIRST_ACQUISITION_DATE", "LAST_ACQUISITION_DATE"):
             assert tags["mixed"][key] == tags["single"][key]
@@ -1244,7 +1245,7 @@ class TestEmptyObservations:
 
         composite = scene.weighter.compose_coherence_lrw([empty, valid], rtcs, scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             assert src.tags()["CONTRIBUTING_OBSERVATIONS"] == "1"
 
 
@@ -1267,7 +1268,7 @@ class TestComposeCohLrw:
             scene.geobox,
         )
 
-        with rasterio.open(scene.manager.get_product_path(product)) as src:
+        with rasterio_open(scene.manager.get_product_path(product)) as src:
             values = src.read(1)
         assert values == pytest.approx(
             np.full((_TILE, _TILE), (0.2 * 0.01 + 0.8) / 1.01),
@@ -1308,7 +1309,7 @@ class TestComposeCohLrw:
 
         with_qa = scene.weighter.compose_rtc_lrw(products, scene.geobox, write_qa=True)
 
-        with rasterio.open(scene.manager.get_product_path(with_qa)) as src:
+        with rasterio_open(scene.manager.get_product_path(with_qa)) as src:
             assert src.read(1) == pytest.approx(_full(3.0))
         assert all(scene.manager.product_exists(with_qa, layer) for layer in with_qa.layers)
 
@@ -1359,11 +1360,11 @@ class TestComposeByPass:
         result = scene.weighter.compose_rtc_by_pass([ascending, descending], scene.geobox)
 
         assert set(result) == {"Ascending", "Descending"}
-        with rasterio.open(
+        with rasterio_open(
             scene.manager.get_product_path(result[ascending.pass_direction]),
         ) as src:
             assert src.read(1) == pytest.approx(_full(1.0))
-        with rasterio.open(
+        with rasterio_open(
             scene.manager.get_product_path(result[descending.pass_direction]),
         ) as src:
             assert src.read(1) == pytest.approx(_full(5.0))
@@ -1490,7 +1491,7 @@ class TestComposeByPass:
 
         composite = result["Ascending"]
         for layer in composite.layers:
-            with rasterio.open(scene.manager.get_product_path(composite, layer)) as src:
+            with rasterio_open(scene.manager.get_product_path(composite, layer)) as src:
                 tags = src.tags()
             assert tags["CONTRIBUTING_OBSERVATIONS"] == "1"
             assert tags["FIRST_ACQUISITION_DATE"] == "2022-08-13"
@@ -1517,7 +1518,7 @@ class TestComposeByPass:
 
         composite = result[product.pass_direction]
         assert scene.manager.get_product_path(composite).exists()
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
             assert (src.read(1) == 1).all()
 
     def test_coherence_pass_composite_carries_window_and_span(self, scene: _Scene) -> None:
@@ -1531,7 +1532,7 @@ class TestComposeByPass:
 
         composite = result[product.pass_direction]
         for layer in composite.layers:
-            with rasterio.open(scene.manager.get_product_path(composite, layer)) as src:
+            with rasterio_open(scene.manager.get_product_path(composite, layer)) as src:
                 tags = src.tags()
             assert (tags["COMPOSITE_START_DATE"], tags["COMPOSITE_END_DATE"]) == (
                 "2022-07-15",
@@ -1568,7 +1569,7 @@ class TestComposeByPass:
         ).values()
 
         # Previously kept the measurement and added a QA layer from another run.
-        with rasterio.open(path) as src:
+        with rasterio_open(path) as src:
             assert src.read(1) == pytest.approx(_full(0.4))
         assert scene.manager.product_exists(again, Layer.QA_NUM)
         qa_num = scene.manager.get_product_path(again, Layer.QA_NUM)
@@ -1618,18 +1619,18 @@ class TestComposeGtcByPass:
             scene.manager.get_product_path(asc).name
             == "S1_GTC_COMP_A_32TMS_VV_20190101_20190131.tif"
         )
-        with rasterio.open(scene.manager.get_product_path(asc)) as src:
+        with rasterio_open(scene.manager.get_product_path(asc)) as src:
             assert src.read(1) == pytest.approx(np.full((_TILE, _TILE), 4.0))
             assert src.tags()["BACKSCATTER_MEASUREMENT"] == "Beta-0"
             assert src.tags()["CONTRIBUTING_OBSERVATIONS"] == "2"
             assert src.tags()["FIRST_ACQUISITION_DATE"].startswith("2019-01-05")
-        with rasterio.open(scene.manager.get_product_path(asc, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(asc, Layer.QA_NUM)) as src:
             assert (src.read(1) == 2).all()
-        with rasterio.open(scene.manager.get_product_path(desc)) as src:
+        with rasterio_open(scene.manager.get_product_path(desc)) as src:
             values = src.read(1)
             assert np.isnan(values[0, 0])
             assert values[1, 1] == 9.0
-        with rasterio.open(scene.manager.get_product_path(desc, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(desc, Layer.QA_NUM)) as src:
             counts = src.read(1)
             assert counts[0, 0] == 0
             assert counts[1, 1] == 1
@@ -1672,7 +1673,7 @@ class TestCompositeTags:
             clip_max_resolution=2.0,
         )
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
             assert tags["PRODUCT_TYPE"] == "RTC_LRW"
             assert tags["BACKSCATTER_CONVENTION"] == "Power"
@@ -1693,7 +1694,7 @@ class TestCompositeTags:
 
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             assert src.tags()["COMPOSITING_PARAMETERS"] == (
                 "aggregation=mean;clip_max_resolution=none;burst_edge_trim_px=3"
             )
@@ -1718,12 +1719,12 @@ class TestCompositeTags:
 
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox, write_qa=True)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             assert src.read(1) == pytest.approx(_full(2.0))
             assert src.tags()["BACKSCATTER_CONVENTION"] == "Power"
             assert "BACKSCATTER_SCALING" not in src.tags()
             assert src.units == ("linear power",)
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
             assert "CQM_SCALING" not in src.tags()
 
     def test_qa_layers_carry_their_own_vocabulary(self, scene: _Scene) -> None:
@@ -1737,10 +1738,10 @@ class TestCompositeTags:
             write_qa=True,
         )
 
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
             assert src.tags()["QA_LAYER"] == "Contributing Observations Image"
             assert src.descriptions == ("num_obs",)
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
             assert src.tags()["QA_LAYER"] == "Composite Quality Map Image"
             assert src.tags()["CQM_CONVERSION_EQ"] == "dB = 10*log10(DN)"
 
@@ -1762,7 +1763,7 @@ class TestCompositeTags:
 
         composite = scene.weighter.compose_coherence_lrw([coh], [rtc], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
             assert tags["COHERENCE_WINDOW_RANGE"] == "5"
             assert tags["COHERENCE_WINDOW_AZIMUTH"] == "1"
@@ -1786,7 +1787,7 @@ class TestCompositeTags:
 
         composite = scene.weighter.compose_rtc_lrw([known, unknown], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
             assert tags["PROCESSING_SOFTWARE"] == "ESA SNAP"
             assert tags["PROCESSING_SOFTWARE_VERSION"] == product_tags.UNKNOWN
@@ -1803,7 +1804,7 @@ class TestCompositeTags:
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
 
         expected = _rtc_settings(products[0])
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
         assert {key: tags.get(key) for key in product_tags._BURST_SETTING_KEYS} == {
             key: expected.get(key) for key in product_tags._BURST_SETTING_KEYS
@@ -1820,7 +1821,7 @@ class TestCompositeTags:
 
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             assert src.tags()["PROCESSING_SOFTWARE_VERSION"] == "14.0.0"
 
     def test_composite_inherits_the_dem(self, scene: _Scene) -> None:
@@ -1834,7 +1835,7 @@ class TestCompositeTags:
 
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             assert src.tags()["DEM"] == "Copernicus 30m Global DEM"
 
     def test_pass_composite_records_its_direction_and_claims_no_weighting(
@@ -1847,12 +1848,12 @@ class TestCompositeTags:
         result = scene.weighter.compose_rtc_by_pass([ascending], scene.geobox, write_qa=True)
         composite = result["Ascending"]
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
             assert tags["PASS_DIRECTION"] == "Ascending"
             assert tags["COMPOSITING_METHOD"] == "Unweighted temporal aggregation"
             assert "COMPOSITING_METHOD_REFERENCE" not in tags
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
             assert src.tags()["QA_LAYER"] == "Contributing Observations Image"
 
 
@@ -1893,7 +1894,7 @@ class TestInputConsistency:
         _write_raster(scene.manager.get_product_path(ours), [_full(1.0), _full(1.0)])
         path = scene.manager.get_product_path(foreign)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(
+        with rasterio_open(
             path,
             "w",
             driver="GTiff",
@@ -1918,7 +1919,7 @@ class TestInputConsistency:
         _write_raster(scene.manager.get_product_path(ours), [_full(1.0), _full(1.0)])
         path = scene.manager.get_product_path(coarse)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(
+        with rasterio_open(
             path,
             "w",
             driver="GTiff",
@@ -1944,7 +1945,7 @@ class TestInputConsistency:
         _write_raster(scene.manager.get_product_path(ours), [_full(1.0), _full(1.0)])
         path = scene.manager.get_product_path(shifted)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(
+        with rasterio_open(
             path,
             "w",
             driver="GTiff",
@@ -1968,7 +1969,7 @@ class TestInputConsistency:
         _write_raster(scene.manager.get_product_path(ours), [_full(1.0), _full(1.0)])
         path = scene.manager.get_product_path(neighbour)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(
+        with rasterio_open(
             path,
             "w",
             driver="GTiff",
@@ -2073,7 +2074,7 @@ class TestInputConsistency:
 
         composite = scene.weighter.compose_coherence_lrw([known, unknown], rtc, scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
         assert tags["PROCESSING_SOFTWARE_VERSION"] == product_tags.UNKNOWN
         assert tags["COHERENCE_BIAS_CORRECTED"] == product_tags.UNKNOWN
@@ -2117,7 +2118,7 @@ class TestInputConsistency:
 
         composite = scene.weighter.compose_coherence_lrw([coh], [used, unused], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             assert src.tags()["PROCESSING_SOFTWARE_VERSION"] == "14.0.0"
 
     def test_rtc_weights_of_an_unknown_version_record_it_as_unknown(self, scene: _Scene) -> None:
@@ -2130,7 +2131,7 @@ class TestInputConsistency:
 
         composite = scene.weighter.compose_coherence_lrw([coh], [rtc], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
         assert tags["PROCESSING_SOFTWARE_VERSION"] == product_tags.UNKNOWN
         assert tags["COHERENCE_BIAS_CORRECTED"] == "false"
@@ -2218,7 +2219,7 @@ class TestInputConsistency:
 
         composite = scene.weighter.compose_coherence_lrw([coh], [rtc], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             tags = src.tags()
         assert tags["IMAGE_RESAMPLING"] == "BILINEAR_INTERPOLATION"
         assert tags["PROCESSING_SOFTWARE_VERSION"] == "14.0.0"
@@ -2373,7 +2374,7 @@ class TestInputConsistency:
 
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             assert src.tags()["PROCESSING_SOFTWARE_VERSION"] == product_tags.UNKNOWN
 
 
@@ -2465,7 +2466,7 @@ class TestPerProductProfiles:
             product_tags.RasterMetadata(tags={}, band_names=["VV"], units=["natural"]),
         )
 
-        with rasterio.open(manager.get_product_path(product)) as src:
+        with rasterio_open(manager.get_product_path(product)) as src:
             structure = src.tags(ns="IMAGE_STRUCTURE")
         assert structure["COMPRESSION"] == "LERC_ZSTD"
         assert float(structure["MAX_Z_ERROR"]) == pytest.approx(1e-5)
@@ -2525,7 +2526,7 @@ class TestComposeTimeRange:
     ) -> None:
         window = TimeRange("2020-01-01", "2020-01-31")
         fm, product = self._compose(tmp_path, time_range=window)
-        with rasterio.open(fm.get_product_path(product)) as src:
+        with rasterio_open(fm.get_product_path(product)) as src:
             tags = src.tags()
         assert (tags["COMPOSITE_START_DATE"], tags["COMPOSITE_END_DATE"]) == (
             "2020-01-01",
@@ -2542,7 +2543,7 @@ class TestComposeTimeRange:
             Timestamp("2020-01-12"),
             Timestamp("2020-01-24"),
         )
-        with rasterio.open(fm.get_product_path(product)) as src:
+        with rasterio_open(fm.get_product_path(product)) as src:
             tags = src.tags()
         assert tags["FIRST_ACQUISITION_DATE"] == tags["COMPOSITE_START_DATE"] == "2020-01-12"
         assert tags["LAST_ACQUISITION_DATE"] == tags["COMPOSITE_END_DATE"] == "2020-01-24"
@@ -2575,7 +2576,7 @@ class TestComposeTimeRange:
         # pyrefly: ignore [bad-argument-type]
         product = weighter.compose_rtc_lrw([p1, p2], geobox, aggregation="mean", time_range=window)
         assert isinstance(product, RTCLRWComposite)
-        with rasterio.open(fm.get_product_path(product)) as src:
+        with rasterio_open(fm.get_product_path(product)) as src:
             tags = src.tags()
         assert (tags["FIRST_ACQUISITION_DATE"], tags["LAST_ACQUISITION_DATE"]) == (
             "2020-01-12",
@@ -2602,7 +2603,7 @@ class TestComposeTimeRange:
         spans = {}
         for direction, composite in result.items():
             for layer in composite.layers:
-                with rasterio.open(fm.get_product_path(composite, layer)) as src:
+                with rasterio_open(fm.get_product_path(composite, layer)) as src:
                     tags = src.tags()
                 spans[(direction, layer)] = (
                     tags["COMPOSITE_START_DATE"],
@@ -2678,7 +2679,7 @@ class TestSkipChecksTheSettings:
     def test_another_crs_raises(self, scene: _Scene, products: list[RTCProduct]) -> None:
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
         path = scene.manager.get_product_path(composite)
-        with rasterio.open(path, "r+", IGNORE_COG_LAYOUT_BREAK="YES") as dst:
+        with rasterio_open(path, "r+", IGNORE_COG_LAYOUT_BREAK="YES") as dst:
             dst.crs = CRS.from_epsg(32633)
 
         with pytest.raises(ProductSettingsMismatchError) as excinfo:
@@ -2691,7 +2692,7 @@ class TestSkipChecksTheSettings:
     ) -> None:
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox, write_qa=True)
         cqm = scene.manager.get_product_path(composite, Layer.QA_CQM)
-        with rasterio.open(cqm, "r+", IGNORE_COG_LAYOUT_BREAK="YES") as dst:
+        with rasterio_open(cqm, "r+", IGNORE_COG_LAYOUT_BREAK="YES") as dst:
             dst.update_tags(CQM_SCALING="decibel")
 
         # Without the QA layers requested, the CQM file is not looked at.
@@ -2706,7 +2707,7 @@ class TestSkipChecksTheSettings:
         self, scene: _Scene, products: list[RTCProduct]
     ) -> None:
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
-        with rasterio.open(
+        with rasterio_open(
             scene.manager.get_product_path(composite), "r+", IGNORE_COG_LAYOUT_BREAK="YES"
         ) as dst:
             dst.update_tags(BACKSCATTER_SCALING="decibel")
@@ -2757,7 +2758,7 @@ class TestSkipChecksTheSettings:
         self, scene: _Scene, products: list[RTCProduct]
     ) -> None:
         composite = scene.weighter.compose_rtc_lrw(products, scene.geobox)
-        with rasterio.open(
+        with rasterio_open(
             scene.manager.get_product_path(composite), "r+", IGNORE_COG_LAYOUT_BREAK="YES"
         ) as dst:
             dst.update_tags(DEM="Some other DEM")
@@ -2791,7 +2792,7 @@ class TestSkipChecksTheSettings:
         composites = scene.weighter.compose_rtc_by_pass([ascending, descending], scene.geobox)
         rebuilt = scene.manager.get_product_path(composites["Ascending"])
         rebuilt.unlink()
-        with rasterio.open(
+        with rasterio_open(
             scene.manager.get_product_path(composites["Descending"]),
             "r+",
             IGNORE_COG_LAYOUT_BREAK="YES",
@@ -2840,7 +2841,7 @@ class TestBurstOverlap:
             band[:, _FRAME + first : _FRAME + last + 1] = value
             framed.append(band)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(
+        with rasterio_open(
             path,
             "w",
             driver="GTiff",
@@ -2872,12 +2873,12 @@ class TestBurstOverlap:
             [right, left], scene.geobox, write_qa=True, burst_edge_trim=False
         )
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             np.testing.assert_array_equal(src.read(1), np.tile([1.0] * 4 + [3.0] * 4, (8, 1)))
             assert src.tags()["CONTRIBUTING_OBSERVATIONS"] == "1"
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
             np.testing.assert_array_equal(src.read(1), np.tile([0.5] * 4 + [0.25] * 4, (8, 1)))
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_NUM)) as src:
             assert (src.read(1) == 1).all()
 
     def test_coherence_area_comes_from_the_rtc_product_of_the_same_burst(
@@ -2894,9 +2895,9 @@ class TestBurstOverlap:
             cohs, rtcs, scene.geobox, write_qa=True, burst_edge_trim=False
         )
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             np.testing.assert_allclose(src.read(1), np.tile([0.2] * 4 + [0.8] * 4, (8, 1)))
-        with rasterio.open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite, Layer.QA_CQM)) as src:
             np.testing.assert_array_equal(src.read(1), np.tile([0.5] * 4 + [0.25] * 4, (8, 1)))
 
     def test_coherence_without_the_rtc_product_of_its_burst_raises(self, scene: _Scene) -> None:
@@ -2921,7 +2922,7 @@ class TestBurstOverlap:
             cohs, scene.geobox, burst_edge_trim=False
         ).values()
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             np.testing.assert_allclose(src.read(1), np.tile([0.2] * 4 + [0.8] * 4, (8, 1)))
 
     def test_pass_composite_takes_the_burst_nearer_the_midline(self, scene: _Scene) -> None:
@@ -2934,7 +2935,7 @@ class TestBurstOverlap:
             [left, right], scene.geobox, burst_edge_trim=False
         ).values()
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             np.testing.assert_array_equal(src.read(1), np.tile([1.0] * 4 + [3.0] * 4, (8, 1)))
 
     def test_the_outermost_pixels_of_a_burst_do_not_reach_the_composite(
@@ -2948,7 +2949,7 @@ class TestBurstOverlap:
 
         composite = scene.weighter.compose_rtc_lrw([product], scene.geobox)
 
-        with rasterio.open(scene.manager.get_product_path(composite)) as src:
+        with rasterio_open(scene.manager.get_product_path(composite)) as src:
             expected = np.tile([1.0] * (6 - trim) + [np.nan] * (2 + trim), (8, 1))
             np.testing.assert_array_equal(src.read(1), expected)
 
@@ -2963,7 +2964,7 @@ class TestBurstEdgeTrim:
         """Write a burst whose data starts at cell column ``_ROW_FIRST`` and fills the frame."""
         size = _TILE + 2 * _FRAME
         path.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(
+        with rasterio_open(
             path,
             "w",
             driver="GTiff",
@@ -2981,16 +2982,16 @@ class TestBurstEdgeTrim:
                 band = np.full((size, size), value, dtype=np.float32)
                 band[:, : _FRAME + cls._ROW_FIRST] = np.nan
                 dst.write(band, index)
-            dst.update_tags(**tags)
+            dst.update_tags(0, **tags)
 
     @staticmethod
     def _row(scene: _Scene, product: MGRSTileProduct) -> list[bool]:
-        with rasterio.open(scene.manager.get_product_path(product)) as src:
+        with rasterio_open(scene.manager.get_product_path(product)) as src:
             return np.isfinite(src.read(1)[_TILE // 2]).tolist()
 
     @staticmethod
     def _parameters(scene: _Scene, product: MGRSTileProduct) -> str:
-        with rasterio.open(scene.manager.get_product_path(product)) as src:
+        with rasterio_open(scene.manager.get_product_path(product)) as src:
             return src.tags()["COMPOSITING_PARAMETERS"]
 
     def test_rtc_trim_follows_the_looks_and_is_recorded(self, scene: _Scene) -> None:

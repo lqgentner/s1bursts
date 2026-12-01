@@ -17,12 +17,12 @@ from pathlib import Path
 import shutil
 from typing import TYPE_CHECKING
 
+from freezebase.raster import rasterio_open
 import numpy as np
 from pandas import Timestamp
 import pyproj
 import pyproj.datadir
 import pytest
-import rasterio
 
 from s1bursts import (
     BurstCatalog,
@@ -331,7 +331,7 @@ class TestSnapProcessing:
         assert summary.n_failed == 0, [str(item.error) for item in summary.failed_items]
         product_path = file_manager.get_product_path(summary.products[0])
         assert product_path.exists()
-        with rasterio.open(product_path) as src:
+        with rasterio_open(product_path) as src:
             assert src.count == 2  # gamma0 + scattering_area
             assert src.crs.to_epsg() == 32632
             # SNAP's GeoTIFF writer drops the NODATA tag; _finalize_product re-stamps it
@@ -376,7 +376,7 @@ class TestSnapProcessing:
         summary = processor.create_backscatter(bursts, crs=pyproj.CRS("EPSG:32632"))
 
         assert summary.n_failed == 0, [str(item.error) for item in summary.failed_items]
-        with rasterio.open(file_manager.get_product_path(summary.products[0])) as src:
+        with rasterio_open(file_manager.get_product_path(summary.products[0])) as src:
             assert src.crs.to_epsg() == 32632
             assert src.count == 2
             # A burst that decoded correctly has real signal, not an empty frame.
@@ -412,7 +412,7 @@ class TestSnapProcessing:
         product_path = file_manager.get_product_path(summary.products[0])
         assert product_path.exists()
 
-        with rasterio.open(product_path) as src:
+        with rasterio_open(product_path) as src:
             # beta0 alone: no Terrain-Flattening, so no scattering_area.
             assert src.count == len(config.output_bands) == 1
             assert src.descriptions == tuple(config.output_bands)
@@ -462,7 +462,7 @@ class TestSnapProcessing:
         product_path = file_manager.get_product_path(summary.products[0])
         assert product_path.exists()
 
-        with rasterio.open(product_path) as src:
+        with rasterio_open(product_path) as src:
             assert src.count == len(config.output_bands) == 1
             assert src.descriptions == tuple(config.output_bands)
             assert src.crs.to_epsg() == 32632
@@ -529,12 +529,12 @@ class TestComposite:
         assert set(by_pass) == {"Ascending"}
         layers = {}
         for layer in composite.layers:
-            with rasterio.open(file_manager.get_product_path(composite, layer)) as src:
+            with rasterio_open(file_manager.get_product_path(composite, layer)) as src:
                 assert src.crs.to_epsg() == crs.epsg
                 assert src.transform == cell.affine
                 assert src.shape == tuple(cell.shape)
                 layers[layer] = src.read(1)
-        with rasterio.open(file_manager.get_product_path(by_pass["Ascending"])) as src:
+        with rasterio_open(file_manager.get_product_path(by_pass["Ascending"])) as src:
             ascending = src.read(1)
 
         gamma0 = layers[Layer.MEASUREMENT]

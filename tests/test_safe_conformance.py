@@ -10,7 +10,7 @@ from tests.safe_conformance import BurstSafe, _diff_gcps
 LINES_PER_BURST = 1500
 
 
-def _safe(gcps: list[tuple[float, float, float, float, float]]) -> BurstSafe:
+def _safe(gcps: list[tuple[float, float, float, float, float | None]]) -> BurstSafe:
     """Build a BurstSafe carrying only the GCPs and burst length under test."""
     empty = etree.fromstring("<empty/>")
     annotation = etree.fromstring(

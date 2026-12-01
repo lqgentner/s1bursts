@@ -566,7 +566,7 @@ def _extract_tiff(
             with rasterio.open(dst_tiff, "w", **profile) as dst:
                 dst.write(data)
                 dst.gcps = (gcps, CRS.from_epsg(4326))
-                dst.update_tags(**src_tags)
+                dst.update_tags(0, **src_tags)
     finally:
         _rasterio_logger.setLevel(_prev_level)
 

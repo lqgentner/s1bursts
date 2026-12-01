@@ -391,6 +391,7 @@ def _prepare(
             )
             with rasterio.open(partial, "w", **profile) as dst:
                 dst.update_tags(
+                    0,
                     **{
                         COMPENSATED_TAG: str(int(shifted)),
                         VERTICAL_CONVERSION_TAG: str(int(transformer is not None)),

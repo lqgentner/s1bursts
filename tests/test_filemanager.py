@@ -8,11 +8,11 @@ from unittest.mock import patch
 import warnings
 
 from affine import Affine
+from freezebase.raster import rasterio_open
 import numpy as np
 import pandas as pd
 from pyproj import CRS
 import pytest
-import rasterio
 from upath import UPath
 
 if TYPE_CHECKING:
@@ -747,7 +747,7 @@ class TestOpen:
     @staticmethod
     def _write(path: Path | UPath, value: float) -> None:
         """Write a one-pixel GeoTIFF holding ``value``."""
-        with rasterio.open(
+        with rasterio_open(
             path,
             "w",
             driver="GTiff",
