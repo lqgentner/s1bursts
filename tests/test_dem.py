@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 import zipfile
 
 import numpy as np
@@ -52,7 +52,9 @@ def _write_dem(
         else np.arange(height * width, dtype=dtype).reshape(1, height, width).repeat(count, axis=0)
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    block_options = {"tiled": True, "blockxsize": 16, "blockysize": 16} if tiled else {}
+    block_options: dict[str, Any] = (
+        {"tiled": True, "blockxsize": 16, "blockysize": 16} if tiled else {}
+    )
     with rasterio.open(
         path,
         "w",
@@ -309,7 +311,7 @@ class TestSnapThatSamplesInPlace:
         dem = make_dem()
         out = prepare_dem_for_snap(dem, cache_dir=cache)
         with rasterio.open(out, "r+") as dst:
-            dst.update_tags(**{COMPENSATED_TAG: "1"})
+            dst.update_tags(0, **{COMPENSATED_TAG: "1"})
         # Keep the recorded size in step so the tag check, not the size check, decides.
         sidecar = _sidecar_of(out)
         record = json.loads(sidecar.read_text())
@@ -1054,7 +1056,7 @@ class TestCacheIntegrity:
         dem = make_dem()
         out = prepare_dem_for_snap(dem, cache_dir=cache)
         with rasterio.open(out, "r+") as dst:
-            dst.update_tags(**{COMPENSATED_TAG: "0"})
+            dst.update_tags(0, **{COMPENSATED_TAG: "0"})
         # Keep the recorded size in step so the tag check, not the size check, decides.
         sidecar = _sidecar_of(out)
         record = json.loads(sidecar.read_text())
@@ -1073,7 +1075,7 @@ class TestCacheIntegrity:
         dem = make_dem()
         out = prepare_dem_for_snap(dem, cache_dir=cache)
         with rasterio.open(out, "r+") as dst:
-            dst.update_tags(**{VERTICAL_CONVERSION_TAG: "1"})
+            dst.update_tags(0, **{VERTICAL_CONVERSION_TAG: "1"})
         sidecar = _sidecar_of(out)
         record = json.loads(sidecar.read_text())
         record["output_size"] = out.stat().st_size

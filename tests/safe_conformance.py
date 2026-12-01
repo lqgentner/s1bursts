@@ -67,7 +67,7 @@ class BurstSafe:
     noise: etree._Element
     rfi: etree._Element | None
     measurement: np.ndarray = field(repr=False)
-    gcps: list[tuple[float, float, float, float, float]] = field(repr=False)
+    gcps: list[tuple[float, float, float, float, float | None]] = field(repr=False)
     raster_crs: str | None = None
     raster_shape: tuple[int, int] = (0, 0)
     raster_dtype: str = ""

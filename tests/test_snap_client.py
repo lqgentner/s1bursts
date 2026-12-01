@@ -966,7 +966,7 @@ def _write_tagged(
     ) as dst:
         dst.write(np.ones((1, 1, 1), dtype="float32"))
         if tagged:
-            dst.update_tags(**metadata.tags)
+            dst.update_tags(0, **metadata.tags)
     return path
 
 

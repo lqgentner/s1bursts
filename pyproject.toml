@@ -70,13 +70,11 @@ Changelog = "https://github.com/lqgentner/s1bursts/blob/main/CHANGELOG.md"
 # That matters most for `ruff` and `pyrefly`, whose output is version-dependent.
 dev = [
     "debugpy>=1.8",
-    "pandas-stubs>=3.0",
     "pyrefly>=1.2.0",
     "pytest>=9.1",
     "pytest-cov>=7.1",
     "ruff>=0.16",
     "types-geopandas>=1.1",
-    "types-requests>=2.33",
     # Exact pin, so the prose check reports the same alerts locally and in CI.
     "vale==3.19.0.0",
 ]

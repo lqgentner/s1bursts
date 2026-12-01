@@ -88,7 +88,9 @@ def extraction(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     return {"ours": ours, "reference": reference, "meta": meta, "points": points}
 
 
-def _read(path: Path) -> tuple[np.ndarray, list[tuple[float, float, float, float, float]], str]:
+def _read(
+    path: Path,
+) -> tuple[np.ndarray, list[tuple[float, float, float, float, float | None]], str]:
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", category=NotGeoreferencedWarning)
         with rasterio.open(path) as src:
