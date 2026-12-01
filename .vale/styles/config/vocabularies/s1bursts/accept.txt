@@ -17,6 +17,7 @@ Dockerfile('s)?
 Earthdata
 ESA('s)?
 freezebase('s)?
+Gentner
 geobox
 geocoded
 geocodes
@@ -30,9 +31,11 @@ Konkordiaplatz
 Kristenson
 Martigny
 mosaicking
+multitemporal
 namespace
 nodata
 OPERA('s)?
+Piermattei
 pixi
 Pluggable
 proselint
@@ -65,6 +68,7 @@ Touzi
 userdirs?
 uv
 Vachon
+Wulf
 XPath
 Zhu
 [Bb]ackfilling
@@ -75,5 +79,6 @@ Zhu
 [Mm]ultilook
 [Mm]ultilooked
 [Mm]ultilooking
+[Pp]reprints?
 [Pp]yrefly('s)?
 [Zz]enodo
