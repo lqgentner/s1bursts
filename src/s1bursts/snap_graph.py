@@ -670,6 +670,9 @@ def _ifg_replace_zeros_target_bands() -> list[dict[str, Any]]:
                 f"{cond} and coh_${{swath}}_${{polarization}}_${{date1}}_${{date2}} > 0 ? "
                 f"coh_${{swath}}_${{polarization}}_${{date1}}_${{date2}} : {_SENTINEL_EXPR}"
             ),
+            # Terrain-Correction with outputComplex compares every band's unit
+            # and fails on a band without one.
+            "unit": "coherence",
             "noDataValue": _SENTINEL_EXPR,
         },
     ]
