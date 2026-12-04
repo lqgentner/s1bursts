@@ -140,7 +140,12 @@ def stitch_interferograms(
     """
     groups: defaultdict[PairKey, list[InterferogramProduct]] = defaultdict(list)
     for product in sorted(products, key=lambda p: (p.burst_id, p.sub_swath)):
-        key = (product.rel_orbit_number, product.date_primary, product.date_secondary)
+        # Neighbouring bursts are acquired seconds apart: group by day.
+        key = (
+            product.rel_orbit_number,
+            product.date_primary.normalize(),
+            product.date_secondary.normalize(),
+        )
         groups[key].append(product)
     out_profile = {**_DEFAULT_PROFILE, **(profile or {})}
     return [

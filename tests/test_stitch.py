@@ -147,6 +147,19 @@ def test_one_raster_per_orbit_and_pair(fm: FileManager, tmp_path: Path) -> None:
     ]
 
 
+def test_bursts_seconds_apart_share_one_raster(fm: FileManager, tmp_path: Path) -> None:
+    # Neighbouring bursts of one pass are acquired about 2.8 s apart.
+    a = _product(1, primary="2026-08-03 05:30:01", secondary="2026-08-15 05:30:02")
+    b = _product(2, primary="2026-08-03 05:30:04", secondary="2026-08-15 05:30:05")
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+    _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5)
+
+    [result] = stitch_interferograms([a, b], fm, tmp_path / "out", burst_edge_trim=False)
+
+    assert len(result.sources) == 2
+    assert result.path.name == "S1_IFG12_O066D_VV_20260803_20260815.tif"
+
+
 def test_bursts_on_another_grid_are_refused(fm: FileManager, tmp_path: Path) -> None:
     a, b = _product(1), _product(2)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
