@@ -12,10 +12,10 @@ A finite marker is detected by both versions, so bilinear in both returns its up
 
 The value has to meet two conditions:
 
-- **Outside every band's range.** Each band's `ReplaceZerosWithNoData` expression keeps only positive values (`x > 0 ? x : marker`), so any negative marker does, and `test_the_no_data_marker_cannot_match_a_valid_sample` asserts that form for every graph. A signed band cannot be added without revisiting the marker.
+- **Outside every band's range.** The backscatter and coherence expressions keep only positive values (`x > 0 ? x : marker`), so any negative marker lies outside them. The interferogram's real and imaginary parts are signed, but their magnitude stays below `2**31`, so a marker below `-2**31` lies outside them too. Its expression keeps a pixel where both SLC intensities are non-zero.
 - **Exactly representable in float32.** SNAP compares the float32 sample widened to double against the double it parsed from the XML. `-1e12` and `-1e30` are not representable, so they would silently fail the same way `NaN` does.
 
-Powers of two written out in full satisfy both. The magnitude, `2**40`, is left over from the removed interferogram, whose signed bands reached `2**31`. It was kept so the golden graphs did not move.
+Powers of two written out in full satisfy both. The magnitude, `2**40`, clears the interferogram's `2**31` with room to spare.
 
 ## Where the node sits
 
