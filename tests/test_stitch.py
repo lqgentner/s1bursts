@@ -11,6 +11,8 @@ from pyproj import CRS
 import pytest
 from rasterio.transform import from_origin
 
+from s1bursts import stitch
+from s1bursts.burst import Burst
 from s1bursts.errors import InconsistentInputsError
 from s1bursts.filemanager import FileManager
 from s1bursts.product import InterferogramProduct
@@ -158,6 +160,48 @@ def test_bursts_seconds_apart_share_one_raster(fm: FileManager, tmp_path: Path) 
 
     assert len(result.sources) == 2
     assert result.path.name == "S1_IFG12_O066D_VV_20260803_20260815.tif"
+
+
+def test_geometry_tags(fm: FileManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = _product(1), _product(2)
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+    _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5)
+    for p in (a, b):
+        for date in (p.date_primary, p.date_secondary):
+            slc = fm.get_slc_path(
+                Burst(
+                    burst_id=p.burst_id,
+                    sub_swath=p.sub_swath,
+                    polarization=p.polarization,
+                    date=date,
+                    _rel_orbit_number=p.rel_orbit_number,
+                    _pass_direction=p.pass_direction,
+                )
+            )
+            slc.parent.mkdir(parents=True, exist_ok=True)
+            slc.write_bytes(b"")
+    baselines = iter([-100.0, -110.0])
+    monkeypatch.setattr(stitch, "perpendicular_baseline", lambda *_: next(baselines))
+
+    [result] = stitch_interferograms([a, b], fm, tmp_path / "out", burst_edge_trim=False)
+
+    with rasterio_open(result.path) as ds:
+        tags = ds.tags()
+    assert tags["PASS_DIRECTION"] == "Descending"
+    assert tags["LOOK_DIRECTION"] == "right"
+    assert tags["PERPENDICULAR_BASELINE"] == "-105.0 m"
+
+
+def test_baseline_is_left_out_without_slcs(fm: FileManager, tmp_path: Path) -> None:
+    a = _product(1)
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+
+    [result] = stitch_interferograms([a], fm, tmp_path / "out", burst_edge_trim=False)
+
+    with rasterio_open(result.path) as ds:
+        tags = ds.tags()
+    assert tags["PASS_DIRECTION"] == "Descending"
+    assert "PERPENDICULAR_BASELINE" not in tags
 
 
 def test_bursts_on_another_grid_are_refused(fm: FileManager, tmp_path: Path) -> None:

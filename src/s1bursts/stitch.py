@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import logging
 import math
 from pathlib import Path
 import tempfile
@@ -22,6 +23,8 @@ from rasterio.transform import Affine
 from rasterio.windows import from_bounds
 
 from s1bursts import _mosaic
+from s1bursts.baseline import perpendicular_baseline
+from s1bursts.burst import Burst
 from s1bursts.errors import InconsistentInputsError
 
 if TYPE_CHECKING:
@@ -36,6 +39,8 @@ if TYPE_CHECKING:
     from s1bursts.product import InterferogramProduct
 
 type PairKey = tuple[int, Timestamp, Timestamp]
+
+logger = logging.getLogger(__name__)
 
 # Bands of a per-burst interferogram product, 1-based.
 _REAL, _IMAG, _COHERENCE = 1, 2, 3
@@ -208,6 +213,7 @@ def _stitch_one(
         "STITCHED_BURSTS": ",".join(f"{p.burst_id}_{p.sub_swath}" for p in members),
         "STITCH_METHOD": "midline of each burst overlap, not averaged",
         "BURST_EDGE_TRIM_PX": str(trim_px),
+        **_geometry_tags(members, manager),
     }
     dst = out_dir / stitched_name(members)
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -333,3 +339,39 @@ def _select(
 
 
 __all__ = ["StitchedInterferogram", "stitch_interferograms", "stitched_name"]
+
+
+def _geometry_tags(
+    members: Sequence[InterferogramProduct], manager: FileManager
+) -> dict[str, str]:
+    """Pass and look direction, and the perpendicular baseline if the SLCs are at hand."""
+    first = members[0]
+    tags = {"PASS_DIRECTION": first.pass_direction, "LOOK_DIRECTION": "right"}
+    baselines = []
+    for p in members:
+        primary, secondary = (
+            manager.get_slc_path(
+                Burst(
+                    burst_id=p.burst_id,
+                    sub_swath=p.sub_swath,
+                    polarization=p.polarization,
+                    date=date,
+                    _rel_orbit_number=p.rel_orbit_number,
+                    _pass_direction=p.pass_direction,
+                )
+            )
+            for date in (p.date_primary, p.date_secondary)
+        )
+        if not (primary.exists() and secondary.exists()):
+            logger.warning(
+                "No SLCs of burst %s_%s at hand: the perpendicular baseline is left out.",
+                p.burst_id,
+                p.sub_swath,
+            )
+            return tags
+        baselines.append(perpendicular_baseline(primary, secondary))
+    tags["PERPENDICULAR_BASELINE"] = f"{np.mean(baselines):.1f} m"
+    tags["PERPENDICULAR_BASELINE_SIGN"] = (
+        "positive when the secondary orbit lies above the primary's line of sight"
+    )
+    return tags
