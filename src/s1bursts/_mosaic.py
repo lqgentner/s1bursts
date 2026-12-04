@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from s1bursts.errors import CompositeInputError, EmptyCompositeError
-from s1bursts.product import CoherenceProduct
+from s1bursts.product import CoherenceProduct, InterferogramProduct
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -72,9 +72,11 @@ class AcquisitionMosaic:
 def acquisition_date(product: ComposableProduct) -> Timestamp:
     """Return the acquisition date used for orbit-date grouping.
 
-    ``CoherenceProduct`` uses ``date_primary``; ``RTCProduct`` uses ``date``.
+    A pair product uses ``date_primary``; ``RTCProduct`` uses ``date``.
     """
-    return product.date_primary if isinstance(product, CoherenceProduct) else product.date
+    if isinstance(product, CoherenceProduct | InterferogramProduct):
+        return product.date_primary
+    return product.date
 
 
 def orbit_date_key(product: ComposableProduct) -> OrbitDateKey:

@@ -43,11 +43,12 @@ if TYPE_CHECKING:
     from s1bursts.product import (
         CoherenceProduct,
         GTCProduct,
+        InterferogramProduct,
         MGRSTileProduct,
         RTCProduct,
     )
     from s1bursts.product_tags import Aggregation
-    from s1bursts.snap_graph import BackscatterConfig, CoherenceConfig
+    from s1bursts.snap_graph import BackscatterConfig, CoherenceConfig, InterferogramConfig
 
 logger = logging.getLogger(__name__)
 
@@ -118,8 +119,8 @@ def _mismatch(path: Path | UPath, differences: _Differences) -> ProductSettingsM
 
 def _check_burst_product(
     path: Path | UPath,
-    product: RTCProduct | GTCProduct | CoherenceProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    product: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None,
 ) -> None:
@@ -146,11 +147,11 @@ def _check_burst_product(
         raise _mismatch(path, differences)
 
 
-def _skip_existing[P: RTCProduct | GTCProduct | CoherenceProduct](
+def _skip_existing[P: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct](
     file_manager: FileManager,
     source: object,
     product: P,
-    config: BackscatterConfig | CoherenceConfig,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None,
 ) -> OkResult[P] | None:

@@ -56,6 +56,7 @@ from s1bursts.product import (
     CohPassComposite,
     GTCPassComposite,
     GTCProduct,
+    InterferogramProduct,
     Layer,
     RTCLRWComposite,
     RTCPassComposite,
@@ -67,6 +68,7 @@ from s1bursts.snap_graph import (
     CoherenceConfig,
     GeocodingConfig,
     GTCConfig,
+    InterferogramConfig,
     RTCConfig,
     _coherence_option_values,
 )
@@ -946,8 +948,41 @@ def backscatter_metadata(
     )
 
 
+def _coherence_tags(
+    product: CoherenceProduct | InterferogramProduct,
+    config: CoherenceConfig,
+    *,
+    snap_version: tuple[int, ...] | None,
+) -> dict[str, str]:
+    """Tags of a pair product whose coherence was estimated with ``config``."""
+    win_rg, win_az = config.window
+    # An option the graph leaves out is off under an older SNAP, which lacks it.
+    no_option = UNKNOWN if snap_version is None else "false"
+    correct_bias, remove_ramp = (
+        no_option if value is None else _flag(value)
+        for value in _coherence_option_values(config, snap_version)
+    )
+    return {
+        **_burst(product, config=config, snap_version=snap_version),
+        "MEASUREMENT_TYPE": "Coherence",
+        "POLARIZATION": product.polarization,
+        "DATE_PRIMARY": _date(product.date_primary),
+        "DATE_SECONDARY": _date(product.date_secondary),
+        "TEMPORAL_BASELINE_DAYS": str(product.baseline_days),
+        "PHASE_QUALITY_METHOD": _PHASE_QUALITY_METHOD,
+        "PHASE_QUALITY_REFERENCE": _PHASE_QUALITY_REFERENCE,
+        "COHERENCE_WINDOW_RANGE": str(win_rg),
+        "COHERENCE_WINDOW_AZIMUTH": str(win_az),
+        "COHERENCE_WEIGHTING_SHAPE": _COHERENCE_WEIGHTING_SHAPE,
+        "FLAT_EARTH_PHASE_REMOVED": _flag(config.subtract_flat_earth_phase),
+        "TOPOGRAPHIC_PHASE_REMOVED": _flag(config.subtract_topographic_phase),
+        "COHERENCE_BIAS_CORRECTED": correct_bias,
+        "LOCAL_PHASE_RAMP_REMOVED": remove_ramp,
+    }
+
+
 def coherence_metadata(
-    product: CoherenceProduct,
+    product: CoherenceProduct | InterferogramProduct,
     config: CoherenceConfig,
     *,
     snap_version: tuple[int, ...] | None = None,
@@ -981,30 +1016,7 @@ def coherence_metadata(
         If ``config`` enables an option of SNAP 14 but ``snap_version`` is
         older or unknown, as building its graph does.
     """
-    win_rg, win_az = config.window
-    # An option the graph leaves out is off under an older SNAP, which lacks it.
-    no_option = UNKNOWN if snap_version is None else "false"
-    correct_bias, remove_ramp = (
-        no_option if value is None else _flag(value)
-        for value in _coherence_option_values(config, snap_version)
-    )
-    tags = {
-        **_burst(product, config=config, snap_version=snap_version),
-        "MEASUREMENT_TYPE": "Coherence",
-        "POLARIZATION": product.polarization,
-        "DATE_PRIMARY": _date(product.date_primary),
-        "DATE_SECONDARY": _date(product.date_secondary),
-        "TEMPORAL_BASELINE_DAYS": str(product.baseline_days),
-        "PHASE_QUALITY_METHOD": _PHASE_QUALITY_METHOD,
-        "PHASE_QUALITY_REFERENCE": _PHASE_QUALITY_REFERENCE,
-        "COHERENCE_WINDOW_RANGE": str(win_rg),
-        "COHERENCE_WINDOW_AZIMUTH": str(win_az),
-        "COHERENCE_WEIGHTING_SHAPE": _COHERENCE_WEIGHTING_SHAPE,
-        "FLAT_EARTH_PHASE_REMOVED": _flag(config.subtract_flat_earth_phase),
-        "TOPOGRAPHIC_PHASE_REMOVED": _flag(config.subtract_topographic_phase),
-        "COHERENCE_BIAS_CORRECTED": correct_bias,
-        "LOCAL_PHASE_RAMP_REMOVED": remove_ramp,
-    }
+    tags = _coherence_tags(product, config, snap_version=snap_version)
     return RasterMetadata(
         tags=tags,
         band_names=list(config.output_bands),
@@ -1013,9 +1025,53 @@ def coherence_metadata(
     )
 
 
+def interferogram_metadata(
+    product: InterferogramProduct,
+    config: InterferogramConfig,
+    *,
+    snap_version: tuple[int, ...] | None = None,
+) -> RasterMetadata:
+    """Metadata for a per-burst interferogram product.
+
+    Parameters
+    ----------
+    product
+        The product being written.
+    config
+        Configuration the graph was built from.
+    snap_version
+        Version of the SNAP installation that ran the graph, from
+        ``s1bursts.snap_client.snap_version``. Written as ``N/A`` when unknown.
+
+    Returns
+    -------
+    RasterMetadata
+        Tags, band descriptions and units for the product.
+
+    Raises
+    ------
+    ConfigurationError
+        If ``config`` enables an option of SNAP 14 but ``snap_version`` is
+        older or unknown, as building its graph does.
+    """
+    tags = {
+        **_coherence_tags(product, config, snap_version=snap_version),
+        "MEASUREMENT_TYPE": "Interferogram",
+    }
+    if config.multilook is not None:
+        tags["MULTILOOK_RANGE"], tags["MULTILOOK_AZIMUTH"] = map(str, config.multilook)
+    # The complex parts are not a power quantity on their own, so no band has a unit.
+    return RasterMetadata(
+        tags=tags,
+        band_names=list(config.output_bands),
+        units=["" for _ in config.output_bands],
+        band_tags=[{"LAYER_NAME": name} for name in config.output_bands],
+    )
+
+
 def burst_metadata(
-    product: RTCProduct | GTCProduct | CoherenceProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    product: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None = None,
 ) -> RasterMetadata:
@@ -1044,7 +1100,9 @@ def burst_metadata(
     match product, config:
         case (RTCProduct(), RTCConfig()) | (GTCProduct(), GTCConfig()):
             return backscatter_metadata(product, config, snap_version=snap_version)
-        case CoherenceProduct(), CoherenceConfig():
+        case InterferogramProduct(), InterferogramConfig():
+            return interferogram_metadata(product, config, snap_version=snap_version)
+        case CoherenceProduct(), CoherenceConfig() if not isinstance(config, InterferogramConfig):
             return coherence_metadata(product, config, snap_version=snap_version)
         case _:
             msg = (
@@ -1054,8 +1112,8 @@ def burst_metadata(
 
 
 def _burst_settings(
-    product: RTCProduct | GTCProduct | CoherenceProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    product: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None,
 ) -> dict[str, str | None]:
@@ -1100,6 +1158,7 @@ __all__ = [
     "coherence_metadata",
     "coherence_statistics",
     "gtc_pass_metadata",
+    "interferogram_metadata",
     "qa_metadata",
     "rtc_lrw_metadata",
     "rtc_pass_metadata",

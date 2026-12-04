@@ -23,13 +23,14 @@ from s1bursts.product import (
     CohPassComposite,
     GTCPassComposite,
     GTCProduct,
+    InterferogramProduct,
     Layer,
     RTCLRWComposite,
     RTCPassComposite,
     RTCProduct,
 )
 from s1bursts.product_tags import RasterMetadata
-from s1bursts.snap_graph import CoherenceConfig, GTCConfig, RTCConfig
+from s1bursts.snap_graph import CoherenceConfig, GTCConfig, InterferogramConfig, RTCConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -126,6 +127,19 @@ def _coh_burst() -> CoherenceProduct:
     )
 
 
+def _ifg_burst() -> InterferogramProduct:
+    return InterferogramProduct(
+        burst_id=30346,
+        sub_swath="IW1",
+        crs=_UTM32,
+        date_primary=Timestamp("2020-02-05"),
+        date_secondary=Timestamp("2020-02-17"),
+        polarization="VV",
+        pass_direction="Ascending",
+        _rel_orbit_number=15,
+    )
+
+
 def _lrw(**kwargs: Any) -> dict[str, str]:
     defaults: dict[str, Any] = {
         "aggregation": "median",
@@ -161,6 +175,7 @@ def _every_builder() -> dict[str, dict[str, str]]:
         "rtc_burst": product_tags.backscatter_metadata(_rtc_burst(), RTCConfig()).tags,
         "gtc_burst": product_tags.backscatter_metadata(_gtc_burst(), GTCConfig()).tags,
         "coh_burst": product_tags.coherence_metadata(_coh_burst(), CoherenceConfig()).tags,
+        "ifg_burst": product_tags.interferogram_metadata(_ifg_burst(), InterferogramConfig()).tags,
     }
 
 
@@ -636,6 +651,7 @@ class TestBurstProducts:
         for metadata in (
             product_tags.backscatter_metadata(_rtc_burst(), RTCConfig()),
             product_tags.coherence_metadata(_coh_burst(), CoherenceConfig()),
+            product_tags.interferogram_metadata(_ifg_burst(), InterferogramConfig()),
         ):
             assert metadata.tags["RELATIVE_ORBIT_NUMBER"] == "15"
 
@@ -668,10 +684,22 @@ class TestBurstProducts:
         assert tags["DATE_PRIMARY"] == "2020-02-05"
         assert tags["DATE_SECONDARY"] == "2020-02-17"
 
-    def test_baseline_tag_matches_the_rounded_baseline_in_the_filename(self) -> None:
+    @pytest.mark.parametrize(
+        ("build", "config"),
+        [
+            (product_tags.coherence_metadata, CoherenceConfig()),
+            (product_tags.interferogram_metadata, InterferogramConfig()),
+        ],
+    )
+    def test_baseline_tag_matches_the_rounded_baseline_in_the_filename(
+        self,
+        build: Any,
+        config: Any,
+    ) -> None:
         # Previously truncated the timestamp difference, so a secondary acquired a
         # fraction of a second earlier in the day was tagged 11 days under a COH12 name.
-        product = CoherenceProduct(
+        cls = CoherenceProduct if config.__class__ is CoherenceConfig else InterferogramProduct
+        product = cls(
             burst_id=30346,
             sub_swath="IW1",
             crs=_UTM32,
@@ -682,8 +710,27 @@ class TestBurstProducts:
             _rel_orbit_number=15,
         )
         assert product.baseline_days == 12
-        tags = product_tags.coherence_metadata(product, CoherenceConfig()).tags
-        assert tags["TEMPORAL_BASELINE_DAYS"] == "12"
+        assert build(product, config).tags["TEMPORAL_BASELINE_DAYS"] == "12"
+
+    def test_interferogram_bands_carry_no_unit(self) -> None:
+        metadata = product_tags.interferogram_metadata(_ifg_burst(), InterferogramConfig())
+        names = ["ifg_real", "ifg_imag", "coherence"]
+        assert metadata.band_names == names
+        assert metadata.units == ["", "", ""]
+        assert [tags["LAYER_NAME"] for tags in metadata.band_tags] == names
+
+    def test_interferogram_records_window_and_looks(self) -> None:
+        config = InterferogramConfig(window=(15, 3), multilook=(4, 1))
+        tags = product_tags.interferogram_metadata(_ifg_burst(), config).tags
+
+        assert tags["MEASUREMENT_TYPE"] == "Interferogram"
+        assert (tags["COHERENCE_WINDOW_RANGE"], tags["COHERENCE_WINDOW_AZIMUTH"]) == ("15", "3")
+        assert (tags["MULTILOOK_RANGE"], tags["MULTILOOK_AZIMUTH"]) == ("4", "1")
+
+    def test_single_look_interferogram_records_no_looks(self) -> None:
+        tags = product_tags.interferogram_metadata(_ifg_burst(), InterferogramConfig()).tags
+
+        assert "MULTILOOK_RANGE" not in tags
 
     def test_every_per_burst_band_carries_its_name_as_layer_name(self) -> None:
         """One name per band: the description and the LAYER_NAME tag agree."""
@@ -693,6 +740,14 @@ class TestBurstProducts:
             product_tags.coherence_metadata(_coh_burst(), CoherenceConfig()),
         ):
             assert [tags["LAYER_NAME"] for tags in metadata.band_tags] == metadata.band_names
+
+    def test_interferogram_records_the_phase_removals(self) -> None:
+        tags = product_tags.interferogram_metadata(
+            _ifg_burst(),
+            InterferogramConfig(subtract_topographic_phase=False),
+        ).tags
+        assert tags["FLAT_EARTH_PHASE_REMOVED"] == "true"
+        assert tags["TOPOGRAPHIC_PHASE_REMOVED"] == "false"
 
 
 _EXTERNAL = {"dem": Path("/data/dem/glo30.tif"), "dem_name": "GLO-30 prepared"}
@@ -859,6 +914,7 @@ class TestBurstDispatch:
             (_rtc_burst(), RTCConfig(), "RTC"),
             (_gtc_burst(), GTCConfig(), "GTC"),
             (_coh_burst(), CoherenceConfig(), "COH"),
+            (_ifg_burst(), InterferogramConfig(), "IFG"),
         ],
     )
     def test_dispatches_on_the_config(
@@ -913,6 +969,7 @@ class TestRasterMetadata:
             ).tags,
             product_tags.backscatter_metadata(_rtc_burst(), RTCConfig()).tags,
             product_tags.coherence_metadata(_coh_burst(), CoherenceConfig()).tags,
+            product_tags.interferogram_metadata(_ifg_burst(), InterferogramConfig()).tags,
         ):
             assert all(isinstance(v, str) for v in tags.values())
             assert all(isinstance(k, str) for k in tags)
@@ -962,6 +1019,7 @@ class TestProvenance:
         for product, config in (
             (_rtc_burst(), RTCConfig()),
             (_coh_burst(), CoherenceConfig()),
+            (_ifg_burst(), InterferogramConfig()),
         ):
             tags = product_tags.burst_metadata(product, config, snap_version=(13, 0, 0)).tags
             assert tags["PROCESSING_SOFTWARE_VERSION"] == "13.0.0"
