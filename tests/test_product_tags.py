@@ -712,6 +712,13 @@ class TestBurstProducts:
         assert product.baseline_days == 12
         assert build(product, config).tags["TEMPORAL_BASELINE_DAYS"] == "12"
 
+    def test_coherence_records_its_looks_only_when_multilooked(self) -> None:
+        looked = product_tags.coherence_metadata(_coh_burst(), CoherenceConfig(multilook=(4, 1)))
+        single = product_tags.coherence_metadata(_coh_burst(), CoherenceConfig())
+
+        assert (looked.tags["MULTILOOK_RANGE"], looked.tags["MULTILOOK_AZIMUTH"]) == ("4", "1")
+        assert "MULTILOOK_RANGE" not in single.tags
+
     def test_interferogram_bands_carry_no_unit(self) -> None:
         metadata = product_tags.interferogram_metadata(_ifg_burst(), InterferogramConfig())
         names = ["ifg_real", "ifg_imag", "coherence"]

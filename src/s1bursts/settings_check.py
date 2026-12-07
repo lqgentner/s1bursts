@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from freezebase.raster import rasterio_open
 from rasterio.errors import RasterioError
 
-from s1bursts._mosaic import auto_edge_trim_px, stitch_edge_trim_px
+from s1bursts._mosaic import auto_edge_trim_px
 from s1bursts.errors import ProductSettingsMismatchError
 from s1bursts.product import CohLRWComposite, CohPassComposite, Layer
 from s1bursts.product_tags import (
@@ -270,7 +270,9 @@ def _check_stitched(
     trim_px = 0
     if burst_edge_trim:
         try:
-            trim_px = stitch_edge_trim_px(header.tags, grid_spacing=header.transform.a)
+            trim_px = auto_edge_trim_px(
+                header.tags, coherence=True, grid_spacing=header.transform.a
+            )
         except KeyError as err:
             msg = (
                 f"the existing stitched interferogram '{path.name}' does not record "

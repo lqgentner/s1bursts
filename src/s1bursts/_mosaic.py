@@ -95,11 +95,12 @@ def auto_edge_trim_px(tags: Mapping[str, str], *, coherence: bool, grid_spacing:
 
     Multilooking divides the look block that straddles the data edge by the
     full number of looks, and terrain correction moves that block about one
-    radar pixel outward, so a backscatter edge is darkened over two
+    radar pixel outward, so a multilooked edge is darkened over two
     multilooked pixels. The coherence window reaches degraded samples
     outside the valid area over half its size, plus the SLC's dark first
     line. Both take the worst case, since how much of the edge block is
-    valid differs from burst to burst and is not recorded.
+    valid differs from burst to burst and is not recorded. A multilooked pair
+    product, coherence or interferogram, has both, and loses the wider.
 
     Raises
     ------
@@ -107,30 +108,19 @@ def auto_edge_trim_px(tags: Mapping[str, str], *, coherence: bool, grid_spacing:
         If ``coherence`` is true and ``tags`` do not record the estimation
         window, naming the missing tag.
     """
+    # A product made without multilooking records no looks.
+    looks_rg = int(tags.get("MULTILOOK_RANGE", "1"))
+    looks_az = int(tags.get("MULTILOOK_AZIMUTH", "1"))
+    multilooked = "MULTILOOK_RANGE" in tags or "MULTILOOK_AZIMUTH" in tags
+    fade_m = 0.0
     if coherence:
         win_rg = int(tags["COHERENCE_WINDOW_RANGE"])
         win_az = int(tags["COHERENCE_WINDOW_AZIMUTH"])
         fade_m = max(win_rg / 2 * GROUND_RANGE_SAMPLE_M, (win_az / 2 + 1) * AZIMUTH_LINE_M)
-    else:
-        # A product made without multilooking records no looks.
-        looks_rg = int(tags.get("MULTILOOK_RANGE", "1"))
-        looks_az = int(tags.get("MULTILOOK_AZIMUTH", "1"))
-        fade_m = 2 * max(looks_rg * GROUND_RANGE_SAMPLE_M, looks_az * AZIMUTH_LINE_M)
+    if multilooked or not coherence:
+        fade_m = max(fade_m, 2 * max(looks_rg * GROUND_RANGE_SAMPLE_M, looks_az * AZIMUTH_LINE_M))
     # Rounded first, so float error cannot add a pixel to an exact multiple.
     return math.ceil(round(fade_m / grid_spacing, 6))
-
-
-def stitch_edge_trim_px(tags: Mapping[str, str], *, grid_spacing: float) -> int:
-    """Return how many pixels along a burst's data edge an interferogram's settings darken.
-
-    An interferogram has a coherence window and may be multilooked, so the
-    wider of the two rules of ``auto_edge_trim_px`` applies, which also names
-    what this raises.
-    """
-    return max(
-        auto_edge_trim_px(tags, coherence=True, grid_spacing=grid_spacing),
-        auto_edge_trim_px(tags, coherence=False, grid_spacing=grid_spacing),
-    )
 
 
 def trim(

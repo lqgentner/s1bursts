@@ -106,6 +106,11 @@ GOLDEN_CASES = [
         id="coherence",
     ),
     pytest.param(
+        "S1_SLCtoCoh-ML.xml",
+        CoherenceConfig(multilook=(4, 1), window=(15, 3)),
+        id="coherence-multilook",
+    ),
+    pytest.param(
         "S1_SLCtoIfg.xml",
         InterferogramConfig(),
         id="interferogram",

@@ -148,7 +148,9 @@ def _stitch_one(
     crs, res, tags = _shared_grid(paths)
     bounds = _union_bounds(paths)
     margin = math.ceil(_mosaic.EDGE_SEARCH_MARGIN_M / res)
-    trim_px = _mosaic.stitch_edge_trim_px(tags, grid_spacing=res) if burst_edge_trim else 0
+    trim_px = (
+        _mosaic.auto_edge_trim_px(tags, coherence=True, grid_spacing=res) if burst_edge_trim else 0
+    )
     key = (stitched.rel_orbit_number, stitched.date_primary)
     label = f"orbit {stitched.rel_orbit_number} {stitched.date_primary:%Y-%m-%d}"
 

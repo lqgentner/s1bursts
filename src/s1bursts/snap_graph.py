@@ -675,6 +675,18 @@ def _ifg_replace_zeros_target_bands() -> list[dict[str, Any]]:
     ]
 
 
+def _pair_multilook(graph: Element, source: str, cfg: CoregisteredConfig) -> str:
+    """Add the optional ``Multilook`` of a pair graph and return the node to read from."""
+    if cfg.multilook is None:
+        return source
+    rg, az = cfg.multilook
+    # outputIntensity off averages every band as it is: i and q of the complex
+    # interferogram rather than its detected intensity, and the coherence.
+    return _multilook(
+        graph, "Multilook", source, n_rg_looks=rg, n_az_looks=az, output_intensity=False
+    )
+
+
 def build_backscatter_graph(cfg: BackscatterConfig) -> str:
     """Emit the SNAP GPT XML for the backscatter (RTC or GTC) pipeline."""
     # Only RTC has Terrain-Flattening, and only RTCConfig its settings.
@@ -771,6 +783,7 @@ def build_coherence_graph(
         apply_egm=cfg.external_dem_apply_egm,
     )
     src = _topsar_deburst(g, "TOPSAR-Deburst", src)
+    src = _pair_multilook(g, src, cfg)
     if cfg.replace_zeros_with_nan:
         src = _band_maths(
             g,
@@ -827,11 +840,7 @@ def build_interferogram_graph(
     )
     _band_merge(g, "BandMerge", ["Interferogram", "IntensityBands"])
     src = _topsar_deburst(g, "TOPSAR-Deburst", "BandMerge")
-    if cfg.multilook is not None:
-        rg, az = cfg.multilook
-        # outputIntensity off averages i and q, the complex interferogram,
-        # rather than detecting it.
-        src = _multilook(g, "Multilook", src, n_rg_looks=rg, n_az_looks=az, output_intensity=False)
+    src = _pair_multilook(g, src, cfg)
     if cfg.replace_zeros_with_nan:
         src = _band_maths(
             g,
@@ -1139,32 +1148,35 @@ class CoregisteredConfig(GeocodingConfig):
         Remove the flat-earth phase.
     subtract_topographic_phase
         Remove the topographic phase using ``dem``.
+    multilook
+        Looks ``(n_rg, n_az)`` averaged after deburst, before terrain
+        correction; ``None`` keeps single-look samples. Terrain correction
+        interpolates between neighbouring samples rather than averaging every
+        sample in a pixel, so it does not stand in for multilooking. The
+        coherence is averaged in magnitude, after estimation, so the looks
+        reduce its noise but not the bias of a small ``window``.
     """
 
     window: tuple[_PositiveInt, _PositiveInt] = (25, 5)
     subtract_flat_earth_phase: bool = True
     subtract_topographic_phase: bool = True
+    multilook: tuple[_PositiveInt, _PositiveInt] | None = None
 
 
 class CoherenceConfig(CoregisteredConfig):
     """Configuration for the coherence pipeline.
 
-    Inherits every parameter of ``GeocodingConfig``.
-
-    No ``Multilook`` step is applied, unlike ``BackscatterConfig``. It
-    would save no runtime, since it can only sit after the coregistration and
-    phase-removal stages that dominate this graph, and placing it after the
-    ``Coherence`` operator averages coherence magnitudes and so cannot reduce
-    the small-window estimator bias. Use ``window`` to set the looks.
+    Inherits every parameter of ``CoregisteredConfig``.
 
     Parameters
     ----------
     window
         Coherence estimation window ``(n_rg, n_az)`` in single-look samples.
         This is the only control over the number of looks entering the
-        estimator. SNAP's ``squarePixel`` option, which derives the azimuth
-        window from the range window and the scene geometry, is pinned off, so
-        the window given is the window applied.
+        estimator; ``multilook`` averages the estimate afterwards. SNAP's
+        ``squarePixel`` option, which derives the azimuth window from the
+        range window and the scene geometry, is pinned off, so the window
+        given is the window applied.
     subtract_flat_earth_phase
         Remove the flat-earth phase before estimating coherence.
     subtract_topographic_phase
@@ -1211,20 +1223,11 @@ class InterferogramConfig(CoregisteredConfig):
 
     The coherence band is estimated over ``window`` and equals the coherence
     product of the same pair, window and phase removal made with the default
-    ``CoherenceConfig`` options. Its bias correction and phase-ramp removal
-    are not available here.
+    ``CoherenceConfig`` options and the same ``multilook``. Its bias
+    correction and phase-ramp removal are not available here.
 
-    Parameters
-    ----------
-    multilook
-        Looks ``(n_rg, n_az)`` averaged over the complex interferogram after
-        deburst, before terrain correction; ``None`` keeps single-look
-        samples. Terrain correction interpolates between neighbouring samples
-        rather than averaging every sample in a pixel, so it does not stand in
-        for multilooking. The coherence band is averaged over the same looks.
+    ``multilook`` averages the interferogram as a complex number.
     """
-
-    multilook: tuple[_PositiveInt, _PositiveInt] | None = None
 
     @property
     def output_bands(self) -> list[str]:

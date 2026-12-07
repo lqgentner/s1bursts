@@ -498,13 +498,12 @@ class SNAPConfig:
         self.resolved_gpt_path = _resolve_gpt_path(self.bin, snap_settings)
         logger.debug("Resolved SNAP GPT executable: %s", self.resolved_gpt_path)
 
-        # Graph band names depend on it; see `stack_band_suffixes`.
+        # The graphs depend on it: operator parameters and band names.
         self.resolved_snap_version = snap_version(self.resolved_gpt_path)
         if self.resolved_snap_version is None:
             logger.warning(
-                "Could not determine the SNAP version of '%s'; assuming the band naming "
-                "of SNAP 13 and earlier. Interferogram processing will fail if this "
-                "installation is SNAP 14 or newer.",
+                "Could not determine the SNAP version of '%s'; building the graphs of "
+                "SNAP 13 and earlier, which a newer SNAP may reject.",
                 self.resolved_gpt_path,
             )
         else:
