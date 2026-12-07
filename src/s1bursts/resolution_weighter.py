@@ -210,6 +210,21 @@ def _agreed_tags(
     return agreed
 
 
+def _check_product_type(products: Sequence[object], expected: type, name: str) -> None:
+    """Raise TypeError unless every product is exactly an ``expected``.
+
+    Each product type is read and named in its own way, so another one would
+    be composited under the wrong name from the wrong band.
+    """
+    for product in products:
+        if type(product) is not expected:
+            msg = (
+                f"`{name}` must hold {expected.__name__} objects only, "
+                f"received a {type(product).__name__}."
+            )
+            raise TypeError(msg)
+
+
 def _check_existing_composite(
     name: str,
     recorded: Mapping[str, str],
@@ -374,7 +389,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not an ``RTCProduct``, or ``time_range`` is not a
+            ``TimeRange``.
         ValueError
             If ``rtc_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, or an input lies
@@ -403,6 +419,7 @@ class ResolutionWeighter:
         if not rtc_products:
             msg = "rtc_products must not be empty."
             raise ValueError(msg)
+        _check_product_type(rtc_products, RTCProduct, "rtc_products")
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(rtc_products)
@@ -567,7 +584,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If a coherence input is not a ``CoherenceProduct``, an RTC input
+            is not an ``RTCProduct``, or ``time_range`` is not a ``TimeRange``.
         ValueError
             If ``coh_products`` or ``rtc_products`` is empty, ``aggregation``
             is neither ``"mean"``, ``"median"`` nor a quantile level in
@@ -608,6 +626,8 @@ class ResolutionWeighter:
         if not rtc_products:
             msg = "rtc_products must not be empty."
             raise ValueError(msg)
+        _check_product_type(coh_products, CoherenceProduct, "coh_products")
+        _check_product_type(rtc_products, RTCProduct, "rtc_products")
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(coh_products)
@@ -764,7 +784,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not an ``RTCProduct``, or ``time_range`` is not a
+            ``TimeRange``.
         ValueError
             If ``rtc_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, or an input lies
@@ -795,6 +816,7 @@ class ResolutionWeighter:
             rtc_products,
             geobox,
             name="rtc_products",
+            product_cls=RTCProduct,
             composite_cls=RTCPassComposite,
             metadata_fn=product_tags.rtc_pass_metadata,
             aggregation=aggregation,
@@ -872,7 +894,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not a ``GTCProduct``, or ``time_range`` is not a
+            ``TimeRange``.
         ValueError
             If ``gtc_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, or an input lies
@@ -903,6 +926,7 @@ class ResolutionWeighter:
             gtc_products,
             geobox,
             name="gtc_products",
+            product_cls=GTCProduct,
             composite_cls=GTCPassComposite,
             metadata_fn=product_tags.gtc_pass_metadata,
             aggregation=aggregation,
@@ -918,6 +942,7 @@ class ResolutionWeighter:
         geobox: MGRSGeoBox,
         *,
         name: str,
+        product_cls: type[RTCProduct | GTCProduct],
         composite_cls: type[C],
         metadata_fn: Callable[..., RasterMetadata],
         aggregation: Literal["mean", "median"] | float,
@@ -931,6 +956,7 @@ class ResolutionWeighter:
         if not inputs:
             msg = f"{name} must not be empty."
             raise ValueError(msg)
+        _check_product_type(inputs, product_cls, name)
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(inputs)
@@ -1200,7 +1226,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not a ``CoherenceProduct``, or ``time_range`` is
+            not a ``TimeRange``.
         ValueError
             If ``coh_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, an input lies
@@ -1234,6 +1261,7 @@ class ResolutionWeighter:
         if not coh_products:
             msg = "coh_products must not be empty."
             raise ValueError(msg)
+        _check_product_type(coh_products, CoherenceProduct, "coh_products")
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(coh_products)
