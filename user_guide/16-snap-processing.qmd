@@ -37,8 +37,10 @@ get precise orbits, then `Back-Geocoding` aligns the second onto the first
 pixel by pixel, using the DEM. `Coherence` estimates the similarity of the two
 within a moving window, set by `window`. `TOPSAR-Deburst`,
 `ReplaceZerosWithNoData` and `Terrain-Correction` then run as in the
-backscatter graph. The coherence graph has no noise removal, calibration or
-multilooking.
+backscatter graph. The coherence graph has no noise removal or calibration,
+and it runs `Multilook` only when `multilook` is set, which averages the
+estimated coherence. The interferogram graph is the same with `Interferogram` in place
+of `Coherence`.
 
 ## Inspect a graph
 
