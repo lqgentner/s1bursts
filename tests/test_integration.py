@@ -36,7 +36,9 @@ from s1bursts import (
     SearchQuery,
     SNAPConfig,
     TimeRange,
+    stitch_interferograms,
 )
+from s1bursts.burst import BurstPairCollection
 from s1bursts.config import get_settings
 from s1bursts.dem import _get_transformer
 from s1bursts.errors import ConfigurationError
@@ -53,7 +55,7 @@ from tests.safe_conformance import check_burst_safe, compare_burst_safes
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from s1bursts.burst import Burst, BurstCollection, BurstPairCollection
+    from s1bursts.burst import Burst, BurstCollection
     from tests.dem_probe import DEMProbe
 
 pytestmark = pytest.mark.integration
@@ -302,6 +304,29 @@ def downloaded_pair(catalog: BurstCatalog) -> BurstPairCollection:
     summary = catalog.download(pairs, endpoint="odata")
     assert summary.n_failed == 0, [str(item.error) for item in summary.failed_items]
     return pairs
+
+
+@pytest.fixture(scope="module")
+def downloaded_strip(
+    catalog: BurstCatalog, downloaded_pair: BurstPairCollection
+) -> BurstPairCollection:
+    """Download the same pair of the next burst along the track as well."""
+    bursts = catalog.search(
+        SearchQuery(
+            time_range=PAIR_TIME_RANGE,
+            burst_id=BURST_ID + 1,
+            sub_swath=SUB_SWATH,
+            polarization=POLARIZATION,
+        ),
+    )
+    neighbour = bursts.find_pairs(baseline=PAIR_BASELINE_DAYS)[0]
+    first = downloaded_pair[0]
+    # One data take, so the two bursts are seconds apart.
+    assert neighbour.primary.date.normalize() == first.primary.date.normalize()
+    strip = BurstPairCollection.from_pairs([first, neighbour])
+    summary = catalog.download(strip, endpoint="odata")
+    assert summary.n_failed == 0, [str(item.error) for item in summary.failed_items]
+    return strip
 
 
 class TestSnapProcessing:
@@ -563,6 +588,81 @@ class TestSnapProcessing:
             assert src.bounds == bounds
             reference = src.read(1)
         np.testing.assert_array_equal(coherence, reference)
+
+    @requires_cdse_credentials
+    @requires_snap
+    def test_gpt_stitches_multilooked_interferograms(
+        self,
+        file_manager: FileManager,
+        downloaded_strip: BurstPairCollection,
+    ) -> None:
+        """Two neighbouring bursts of one pair, multilooked and stitched into one raster."""
+        # Other looks than the products the tests above made of this pair, so
+        # these get a product directory of their own beside the shared SLCs.
+        file_manager = FileManager(file_manager.base_dir / "multilooked", file_manager.slc_dir)
+        processor = BurstProcessor(
+            file_manager,
+            SNAPConfig(max_workers=1, max_ram_gb=8, threads_per_job=2),
+            show_progress=False,
+            continue_on_error=False,
+        )
+        config = InterferogramConfig(multilook=(4, 1))
+        crs = pyproj.CRS("EPSG:32632")
+        products = (
+            processor.create_interferograms(downloaded_strip, crs=crs, config=config)
+            .raise_on_failure()
+            .products
+        )
+        assert len(products) == 2
+
+        # The looks average the estimate of either operator alike, so the band
+        # is still the coherence product made with the same looks.
+        first = min(products, key=lambda product: product.burst_id)
+        coherences = processor.create_coherences(
+            downloaded_strip.filter(burst_id=first.burst_id),
+            crs=crs,
+            config=CoherenceConfig(window=config.window, multilook=config.multilook),
+        ).raise_on_failure()
+        with rasterio_open(file_manager.get_product_path(coherences.products[0])) as src:
+            reference = src.read(1)
+        with rasterio_open(file_manager.get_product_path(first)) as src:
+            np.testing.assert_array_equal(src.read(3), reference)
+
+        (stitched,) = stitch_interferograms(products, file_manager, overwrite=True)
+
+        path = file_manager.get_product_path(stitched)
+        with rasterio_open(path) as src:
+            assert src.descriptions == ("phase", "coherence")
+            assert src.res == (config.grid_spacing, config.grid_spacing)
+            assert src.tags()["STITCHED_BURSTS"].count(",") == 1
+            window_of = src.window
+            phase, coherence = src.read()
+        valid = np.isfinite(phase)
+        assert np.abs(phase[valid]).max() <= np.float32(np.pi)
+        assert coherence[valid].min() >= 0.0
+        assert coherence[valid].max() <= 1.0
+
+        # Every pixel is one burst's own sample, never a blend, and both
+        # bursts supply some: the seam is a cut.
+        taken = np.zeros(phase.shape, dtype=bool)
+        for product in products:
+            with rasterio_open(file_manager.get_product_path(product)) as src:
+                real, imag, burst_coherence = src.read()
+                window = window_of(*src.bounds)
+                row, col = round(window.row_off), round(window.col_off)
+            rows, cols = slice(row, row + real.shape[0]), slice(col, col + real.shape[1])
+            own = np.zeros(phase.shape, dtype=bool)
+            own[rows, cols] = burst_coherence == coherence[rows, cols]
+            # More than the overlap, which either burst could have filled.
+            assert own.sum() > 0.3 * valid.sum()
+            # arctan2 rounds the last bit differently from one array to the next.
+            np.testing.assert_allclose(
+                phase[rows, cols][own[rows, cols]],
+                np.arctan2(imag, real)[own[rows, cols]],
+                atol=1e-6,
+            )
+            taken |= own
+        assert taken[valid].all()
 
 
 # The MGRS cell over the Aletsch glacier below Konkordiaplatz, inside the
