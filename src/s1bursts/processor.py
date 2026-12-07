@@ -240,6 +240,8 @@ class BurstProcessor:
 
         Raises
         ------
+        TypeError
+            If ``config`` is not a ``CoherenceConfig``.
         ValueError
             If ``crs`` is not a WGS 84 / UTM zone, raised before any item is
             processed. Under ``"auto"``, a footprint outside the UTM zones
@@ -264,6 +266,9 @@ class BurstProcessor:
             read to check its settings; checked up front in the same way.
         """
         cfg = config or CoherenceConfig()
+        if not isinstance(cfg, CoherenceConfig):
+            msg = f"`config` must be a CoherenceConfig, received '{type(cfg).__name__}'."
+            raise TypeError(msg)
         utm_crs = _check_output_crs(crs)
         client = self.snap_client
         return self._run(
@@ -314,6 +319,8 @@ class BurstProcessor:
 
         Raises
         ------
+        TypeError
+            If ``config`` is not an ``InterferogramConfig``.
         ValueError
             If ``crs`` is not a WGS 84 / UTM zone, raised before any item is
             processed. Under ``"auto"``, a footprint outside the UTM zones
@@ -345,6 +352,9 @@ class BurstProcessor:
             skipped result records why.
         """
         cfg = config or InterferogramConfig()
+        if not isinstance(cfg, InterferogramConfig):
+            msg = f"`config` must be an InterferogramConfig, received '{type(cfg).__name__}'."
+            raise TypeError(msg)
         utm_crs = _check_output_crs(crs)
         client = self.snap_client
         return self._run(

@@ -34,6 +34,7 @@ from s1bursts.product import (
     RTCLRWComposite,
     RTCPassComposite,
     RTCProduct,
+    StitchedInterferogram,
 )
 from s1bursts.time_range import TimeRange
 
@@ -107,6 +108,18 @@ _PARSE_CASES = [
             "pass_direction": "Descending",
         },
         id="interferogram",
+    ),
+    pytest.param(
+        StitchedInterferogram,
+        "S1_IFG12_O015D_VH_20150709_20150721.tif",
+        {
+            "polarization": "VH",
+            "date_primary": pd.Timestamp("20150709"),
+            "date_secondary": pd.Timestamp("20150721"),
+            "rel_orbit_number": 15,
+            "pass_direction": "Descending",
+        },
+        id="stitched-interferogram",
     ),
     pytest.param(
         RTCLRWComposite,
@@ -235,6 +248,11 @@ _ROUNDTRIP_CASES = [
         InterferogramProduct,
         "S1_IFG12_CMPLX_066D_030346_IW1_VV_20220105_20220117_32S.tif",
         id="interferogram",
+    ),
+    pytest.param(
+        StitchedInterferogram,
+        "S1_IFG12_O066D_VV_20220105_20220117.tif",
+        id="stitched-interferogram",
     ),
     pytest.param(RTCLRWComposite, "S1_RTC_LRW_32TMS03_VH_20150706_20151001.tif", id="rtc-lrw"),
     pytest.param(CohLRWComposite, "S1_COH12_LRW_32TMS03_VH_20150706_20150919.tif", id="coh-lrw"),

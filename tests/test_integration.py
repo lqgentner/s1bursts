@@ -492,12 +492,12 @@ class TestSnapProcessing:
         file_manager: FileManager,
         downloaded_pair: BurstPairCollection,
     ) -> None:
-        """End-to-end GPT smoke test for the interferometric graph: two SLC zips -> IFG.
+        """End-to-end GPT test for the interferometric graph: two SLC zips -> IFG.
 
-        The interferogram has no independent reference to be validated against
-        the way RTC and coherence are, so what is asserted here is that the
-        graph runs to completion and that its product is shaped like a
-        geocoded complex interferogram.
+        The phase has no independent reference to be validated against the way
+        RTC and coherence are, so what is asserted of it is that the graph runs
+        and that its product is shaped like a geocoded complex interferogram.
+        The coherence band has one: the coherence product of the same pair.
         """
         # A larger budget than the RTC tests above, and fewer threads: the peak
         # is InterferogramOp's topographic-phase step, which triangulates the
@@ -509,20 +509,17 @@ class TestSnapProcessing:
             show_progress=False,
             continue_on_error=False,
         )
-        config = InterferogramConfig(window=(15, 3))
+        config = InterferogramConfig()
+        crs = pyproj.CRS("EPSG:32632")
 
-        summary = processor.create_interferograms(
-            downloaded_pair,
-            crs=pyproj.CRS("EPSG:32632"),
-            config=config,
-        )
+        summary = processor.create_interferograms(downloaded_pair, crs=crs, config=config)
 
         assert summary.n_failed == 0, [str(item.error) for item in summary.failed_items]
         product_path = file_manager.get_product_path(summary.products[0])
         assert product_path.exists()
 
         with rasterio_open(product_path) as src:
-            assert src.count == len(config.output_bands)
+            assert src.count == len(config.output_bands) == 3
             assert src.descriptions == tuple(config.output_bands)
             assert src.crs.to_epsg() == 32632
             # SNAP's GeoTIFF writer drops the NODATA tag; _finalize_product re-stamps it
@@ -534,29 +531,38 @@ class TestSnapProcessing:
             assert src.res == (spacing, spacing)
             assert src.transform.c % spacing == pytest.approx(0.0)
             assert src.transform.f % spacing == pytest.approx(0.0)
+            bounds = src.bounds
 
-            ifg_real, ifg_imag, intensity_primary, intensity_secondary = src.read()
+            ifg_real, ifg_imag, coherence = src.read()
 
         valid = np.isfinite(ifg_real)
         # A geocoded burst is a parallelogram in its bounding box, so a large
         # share of the frame is legitimately NaN — but most of it is not.
         assert valid.mean() > 0.1
         # Real and imaginary parts are the two halves of one complex sample and
-        # are therefore valid over exactly the same pixels.
+        # are therefore valid over exactly the same pixels. Their coherence is
+        # estimated over a window, so it also covers a sample without a phase.
         assert np.array_equal(valid, np.isfinite(ifg_imag))
+        assert np.isfinite(coherence[valid]).all()
         # Interferometric phase, not a magnitude image: both components take
         # either sign.
         for band, name in ((ifg_real, "ifg_real"), (ifg_imag, "ifg_imag")):
             assert (band[valid] > 0).any(), f"{name} has no positive samples"
             assert (band[valid] < 0).any(), f"{name} has no negative samples"
-        # Both intensities are powers of the same coregistered samples, so they
-        # are nonnegative and valid over exactly the pixels the interferogram is.
-        for band, name in (
-            (intensity_primary, "intensity_primary"),
-            (intensity_secondary, "intensity_secondary"),
-        ):
-            assert np.array_equal(np.isfinite(band), valid), f"{name} has a different extent"
-            assert (band[valid] >= 0).all(), f"{name} has negative samples"
+
+        # The Interferogram operator's coherence is the Coherence operator's with
+        # its SNAP 14 options off, so the band is the coherence product of the
+        # same pair. A SNAP whose two operators diverge fails here.
+        coherences = processor.create_coherences(
+            downloaded_pair,
+            crs=crs,
+            config=CoherenceConfig(window=config.window),
+        )
+        assert coherences.n_failed == 0, [str(item.error) for item in coherences.failed_items]
+        with rasterio_open(file_manager.get_product_path(coherences.products[0])) as src:
+            assert src.bounds == bounds
+            reference = src.read(1)
+        np.testing.assert_array_equal(coherence, reference)
 
 
 # The MGRS cell over the Aletsch glacier below Konkordiaplatz, inside the

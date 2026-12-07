@@ -366,6 +366,20 @@ class TestDispatch:
 
         cast("MagicMock", processor.snap_client).create_backscatter.assert_not_called()
 
+    def test_pair_methods_reject_each_others_config(self, processor: BurstProcessor) -> None:
+        """The two configs share their fields, so only the type tells them apart."""
+        client = cast("MagicMock", processor.snap_client)
+
+        with pytest.raises(TypeError, match="must be a CoherenceConfig"):
+            # pyrefly: ignore [bad-argument-type]  # the wrong type is what is under test
+            processor.create_coherences([MagicMock()], crs=32632, config=InterferogramConfig())
+        with pytest.raises(TypeError, match="must be an InterferogramConfig"):
+            # pyrefly: ignore [bad-argument-type]  # the wrong type is what is under test
+            processor.create_interferograms([MagicMock()], crs=32632, config=CoherenceConfig())
+
+        client.create_coherence.assert_not_called()
+        client.create_interferogram.assert_not_called()
+
     def test_create_coherences(self, processor: BurstProcessor) -> None:
         pair = _pair()
         cast("MagicMock", processor.snap_client).create_coherence.return_value = OkResult(

@@ -13,13 +13,15 @@ from rasterio.transform import from_origin
 
 from s1bursts import stitch
 from s1bursts.burst import Burst
-from s1bursts.errors import InconsistentInputsError
+from s1bursts.errors import InconsistentInputsError, ProductSettingsMismatchError
 from s1bursts.filemanager import FileManager
-from s1bursts.product import InterferogramProduct
-from s1bursts.stitch import stitch_interferograms, stitched_name
+from s1bursts.product import InterferogramProduct, StitchedInterferogram
+from s1bursts.stitch import stitch_interferograms
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from s1bursts.query import Polarization
 
 _UTM32 = CRS("EPSG:32632")
 _RES = 10.0
@@ -38,6 +40,7 @@ def _product(
     primary: str = "2026-08-03",
     secondary: str = "2026-08-15",
     orbit: int = 66,
+    polarization: Polarization = "VV",
 ) -> InterferogramProduct:
     return InterferogramProduct(
         burst_id=burst_id,
@@ -45,7 +48,7 @@ def _product(
         crs=_UTM32,
         date_primary=Timestamp(primary),
         date_secondary=Timestamp(secondary),
-        polarization="VV",
+        polarization=polarization,
         pass_direction="Descending",
         _rel_orbit_number=orbit,
     )
@@ -89,17 +92,31 @@ def fm(tmp_path: Path) -> FileManager:
     return FileManager(tmp_path)
 
 
-def test_overlap_is_split_at_its_midline_without_averaging(
-    fm: FileManager, tmp_path: Path
-) -> None:
+def _retag(fm: FileManager, product: StitchedInterferogram, *, drop: str) -> None:
+    """Rewrite a stitched raster without one of its tags."""
+    with fm.open(product) as src:
+        profile, data, tags = src.profile, src.read(), src.tags()
+    del tags[drop]
+    # A COG refuses an update in place.
+    with rasterio_open(fm.get_product_path(product), "w", **{**profile, "driver": "GTiff"}) as dst:
+        dst.write(data)
+        dst.update_tags(0, **tags)
+
+
+def _stitched_bursts(fm: FileManager, product: StitchedInterferogram) -> str:
+    with fm.open(product) as ds:
+        return ds.tags()["STITCHED_BURSTS"]
+
+
+def test_overlap_is_split_at_its_midline_without_averaging(fm: FileManager) -> None:
     a, b = _product(1), _product(2)
     # Columns 0-59 and 40-99 of the union: a 20-pixel overlap.
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
     _write(fm, b, west=400_400.0, width=60, phase=np.pi / 2, coherence=0.7)
 
-    [result] = stitch_interferograms([b, a], fm, tmp_path / "out", burst_edge_trim=False)
+    [result] = stitch_interferograms([b, a], fm, burst_edge_trim=False)
 
-    with rasterio_open(result.path) as ds:
+    with rasterio_open(fm.get_product_path(result)) as ds:
         phase, coherence = ds.read()
         assert ds.descriptions == ("phase", "coherence")
         assert ds.units == ("rad", None)
@@ -116,13 +133,13 @@ def test_overlap_is_split_at_its_midline_without_averaging(
     assert tags["POLARIZATION"] == "VV"
 
 
-def test_edge_trim_follows_the_coherence_window(fm: FileManager, tmp_path: Path) -> None:
+def test_edge_trim_follows_the_coherence_window(fm: FileManager) -> None:
     a = _product(1)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
 
-    [result] = stitch_interferograms([a], fm, tmp_path / "out")
+    [result] = stitch_interferograms([a], fm)
 
-    with rasterio_open(result.path) as ds:
+    with rasterio_open(fm.get_product_path(result)) as ds:
         phase = ds.read(1)
         assert ds.tags()["BURST_EDGE_TRIM_PX"] == "4"
     assert np.isnan(phase[100, :4]).all()
@@ -130,7 +147,7 @@ def test_edge_trim_follows_the_coherence_window(fm: FileManager, tmp_path: Path)
     assert np.isnan(phase[100, 56:]).all()
 
 
-def test_one_raster_per_orbit_and_pair(fm: FileManager, tmp_path: Path) -> None:
+def test_one_raster_per_orbit_and_pair(fm: FileManager) -> None:
     products = [
         _product(1),
         _product(2),
@@ -140,46 +157,47 @@ def test_one_raster_per_orbit_and_pair(fm: FileManager, tmp_path: Path) -> None:
     for i, product in enumerate(products):
         _write(fm, product, west=400_000.0 + 400 * i, width=60, phase=0.0, coherence=0.5)
 
-    results = stitch_interferograms(products, fm, tmp_path / "out", burst_edge_trim=False)
+    results = stitch_interferograms(products, fm, burst_edge_trim=False)
 
-    assert [(r.rel_orbit_number, len(r.sources)) for r in results] == [(66, 2), (66, 1), (139, 1)]
-    assert [r.path.name for r in results] == [
+    assert [r.rel_orbit_number for r in results] == [66, 66, 139]
+    assert [_stitched_bursts(fm, r) for r in results] == ["1_IW2,2_IW2", "1_IW2", "3_IW2"]
+    assert [fm.get_product_path(r).name for r in results] == [
         "S1_IFG12_O066D_VV_20260803_20260815.tif",
         "S1_IFG12_O066D_VV_20260809_20260821.tif",
         "S1_IFG12_O139D_VV_20260803_20260815.tif",
     ]
 
 
-def test_overviews_do_not_average_the_wrapped_phase(fm: FileManager, tmp_path: Path) -> None:
+def test_overviews_do_not_average_the_wrapped_phase(fm: FileManager) -> None:
     # Fringes one pixel wide: an averaged or cubic overview would show ~0 rad.
     width = 1100
     phase = np.where(np.arange(width) % 2 == 0, 3.0, -3.0)
     _write(fm, _product(1), west=400_000.0, width=width, phase=phase, coherence=0.5)
 
-    (result,) = stitch_interferograms([_product(1)], fm, tmp_path / "out", burst_edge_trim=False)
+    (result,) = stitch_interferograms([_product(1)], fm, burst_edge_trim=False)
 
-    with rasterio_open(result.path) as ds:
+    with rasterio_open(fm.get_product_path(result)) as ds:
         assert ds.overviews(1)
         assert ds.tags(ns="IMAGE_STRUCTURE")["OVERVIEW_RESAMPLING"] == "NEAREST"
-    with rasterio_open(result.path, overview_level=0) as ov:
+    with rasterio_open(fm.get_product_path(result), overview_level=0) as ov:
         values = ov.read(1)
     np.testing.assert_allclose(np.abs(values[np.isfinite(values)]), 3.0, atol=1e-5)
 
 
-def test_bursts_seconds_apart_share_one_raster(fm: FileManager, tmp_path: Path) -> None:
+def test_bursts_seconds_apart_share_one_raster(fm: FileManager) -> None:
     # Neighbouring bursts of one pass are acquired about 2.8 s apart.
     a = _product(1, primary="2026-08-03 05:30:01", secondary="2026-08-15 05:30:02")
     b = _product(2, primary="2026-08-03 05:30:04", secondary="2026-08-15 05:30:05")
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
     _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5)
 
-    [result] = stitch_interferograms([a, b], fm, tmp_path / "out", burst_edge_trim=False)
+    [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
 
-    assert len(result.sources) == 2
-    assert result.path.name == "S1_IFG12_O066D_VV_20260803_20260815.tif"
+    assert _stitched_bursts(fm, result) == "1_IW2,2_IW2"
+    assert fm.get_product_path(result).name == "S1_IFG12_O066D_VV_20260803_20260815.tif"
 
 
-def test_geometry_tags(fm: FileManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_geometry_tags(fm: FileManager, monkeypatch: pytest.MonkeyPatch) -> None:
     a, b = _product(1), _product(2)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
     _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5)
@@ -200,44 +218,228 @@ def test_geometry_tags(fm: FileManager, tmp_path: Path, monkeypatch: pytest.Monk
     baselines = iter([-100.0, -110.0])
     monkeypatch.setattr(stitch, "perpendicular_baseline", lambda *_: next(baselines))
 
-    [result] = stitch_interferograms([a, b], fm, tmp_path / "out", burst_edge_trim=False)
+    [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
 
-    with rasterio_open(result.path) as ds:
+    with rasterio_open(fm.get_product_path(result)) as ds:
         tags = ds.tags()
     assert tags["PASS_DIRECTION"] == "Descending"
     assert tags["LOOK_DIRECTION"] == "right"
     assert tags["PERPENDICULAR_BASELINE"] == "-105.0 m"
 
 
-def test_baseline_is_left_out_without_slcs(fm: FileManager, tmp_path: Path) -> None:
+def test_baseline_is_left_out_without_slcs(fm: FileManager) -> None:
     a = _product(1)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
 
-    [result] = stitch_interferograms([a], fm, tmp_path / "out", burst_edge_trim=False)
+    [result] = stitch_interferograms([a], fm, burst_edge_trim=False)
 
-    with rasterio_open(result.path) as ds:
+    with rasterio_open(fm.get_product_path(result)) as ds:
         tags = ds.tags()
     assert tags["PASS_DIRECTION"] == "Descending"
     assert "PERPENDICULAR_BASELINE" not in tags
 
 
-def test_bursts_on_another_grid_are_refused(fm: FileManager, tmp_path: Path) -> None:
+def test_bursts_on_another_grid_are_refused(fm: FileManager) -> None:
     a, b = _product(1), _product(2)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
     _write(fm, b, west=400_405.0, width=60, phase=0.0, coherence=0.5)
 
     with pytest.raises(InconsistentInputsError, match="fraction of a pixel"):
-        stitch_interferograms([a, b], fm, tmp_path / "out")
+        stitch_interferograms([a, b], fm)
 
 
-def test_bursts_in_another_crs_are_refused(fm: FileManager, tmp_path: Path) -> None:
+def test_bursts_in_another_crs_are_refused(fm: FileManager) -> None:
     a, b = _product(1), _product(2)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
     _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5, crs="EPSG:32631")
 
     with pytest.raises(InconsistentInputsError, match="grid of the other bursts"):
-        stitch_interferograms([a, b], fm, tmp_path / "out")
+        stitch_interferograms([a, b], fm)
 
 
-def test_stitched_name() -> None:
-    assert stitched_name([_product(1)]) == "S1_IFG12_O066D_VV_20260803_20260815.tif"
+def test_stitched_rasters_are_found_again(fm: FileManager) -> None:
+    products = [_product(1), _product(2, orbit=139)]
+    for i, product in enumerate(products):
+        _write(fm, product, west=400_000.0 + 400 * i, width=60, phase=0.0, coherence=0.5)
+
+    results = stitch_interferograms(products, fm, burst_edge_trim=False)
+
+    assert fm.get_product_path(results[0]).parent == fm.comp_dir
+    assert fm.find(StitchedInterferogram) == results
+    assert fm.find(StitchedInterferogram, rel_orbit_number=139, baseline_days=12) == results[1:]
+    # The per-burst products of the same pair are another type.
+    assert len(fm.find(InterferogramProduct)) == 2
+
+
+def test_polarizations_are_stitched_apart(fm: FileManager) -> None:
+    vv, vh = _product(1), _product(1, polarization="VH")
+    _write(fm, vv, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+    _write(fm, vh, west=400_000.0, width=60, phase=1.0, coherence=0.5, tags={"POLARIZATION": "VH"})
+
+    results = stitch_interferograms([vv, vh], fm, burst_edge_trim=False)
+
+    assert [r.polarization for r in results] == ["VH", "VV"]
+    with fm.open(results[0]) as ds:
+        np.testing.assert_allclose(ds.read(1)[100, 30], 1.0, atol=1e-6)
+        assert ds.tags()["POLARIZATION"] == "VH"
+
+
+def test_a_product_given_twice_is_stitched_once(fm: FileManager) -> None:
+    a = _product(1)
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+
+    [result] = stitch_interferograms([a, _product(1)], fm, burst_edge_trim=False)
+
+    assert _stitched_bursts(fm, result) == "1_IW2"
+
+
+def test_tags_describe_the_stitched_raster(fm: FileManager) -> None:
+    a, b = _product(1), _product(2)
+    burst_tags = {"PRODUCT_LEVEL": "L2", "PIPELINE_SOFTWARE_VERSION": "0.0.1", "DEM": "Copernicus"}
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5, tags=burst_tags)
+    _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5, tags=burst_tags)
+
+    [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+    with fm.open(result) as ds:
+        tags = ds.tags()
+    # Stamped by the stitcher, not copied from the bursts.
+    assert tags["PRODUCT_LEVEL"] == "L3"
+    assert tags["PIPELINE_SOFTWARE_VERSION"] != "0.0.1"
+    assert tags["PRODUCT_TYPE"] == "IFG_STITCHED"
+    assert tags["RELATIVE_ORBIT_NUMBER"] == "66"
+    assert tags["DATE_PRIMARY"] == "2026-08-03"
+    assert tags["TEMPORAL_BASELINE_DAYS"] == "12"
+    # Inherited from the bursts, which agree on them.
+    assert tags["DEM"] == "Copernicus"
+    assert tags["COHERENCE_WINDOW_RANGE"] == "15"
+
+
+@pytest.mark.parametrize(
+    ("tags", "match"),
+    [
+        ({"COHERENCE_WINDOW_RANGE": "25"}, "differ on COHERENCE_WINDOW_RANGE"),
+        ({"MULTILOOK_RANGE": "4"}, "differ on MULTILOOK_RANGE"),
+        ({"DEM": "SRTM 1Sec HGT"}, "same DEM"),
+        ({"PROCESSING_SOFTWARE_VERSION": "13.0.0"}, "same SNAP version"),
+    ],
+)
+def test_bursts_made_with_other_settings_are_refused(
+    fm: FileManager, tags: dict[str, str], match: str
+) -> None:
+    a, b = _product(1), _product(2)
+    shared = {"DEM": "Copernicus 30m Global DEM", "PROCESSING_SOFTWARE_VERSION": "14.0.0"}
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5, tags=shared)
+    _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5, tags={**shared, **tags})
+
+    with pytest.raises(InconsistentInputsError, match=match):
+        stitch_interferograms([a, b], fm)
+    assert fm.find(StitchedInterferogram) == []
+
+
+class TestExisting:
+    @pytest.fixture
+    def bursts(self, fm: FileManager) -> list[InterferogramProduct]:
+        bursts = [_product(1), _product(2), _product(3)]
+        for i, product in enumerate(bursts):
+            _write(fm, product, west=400_000.0 + 400 * i, width=60, phase=0.0, coherence=0.5)
+        return bursts
+
+    def test_the_same_request_keeps_the_raster(
+        self, fm: FileManager, bursts: list[InterferogramProduct]
+    ) -> None:
+        [first] = stitch_interferograms(bursts[:2], fm)
+        path = fm.get_product_path(first)
+        written = path.stat().st_mtime_ns
+        # Rewritten bursts would change the result; a kept raster reads none of them.
+        for product in bursts[:2]:
+            fm.get_product_path(product).unlink()
+
+        [again] = stitch_interferograms(reversed(bursts[:2]), fm)
+
+        assert again == first
+        assert path.stat().st_mtime_ns == written
+
+    def test_other_bursts_are_refused(
+        self, fm: FileManager, bursts: list[InterferogramProduct]
+    ) -> None:
+        # Previously the wider raster silently replaced the narrower one.
+        stitch_interferograms(bursts[:2], fm)
+
+        with pytest.raises(ProductSettingsMismatchError, match="STITCHED_BURSTS") as excinfo:
+            stitch_interferograms(bursts, fm)
+
+        assert excinfo.value.differences == {
+            "STITCHED_BURSTS": ("1_IW2,2_IW2", "1_IW2,2_IW2,3_IW2")
+        }
+
+    def test_another_trim_is_refused(
+        self, fm: FileManager, bursts: list[InterferogramProduct]
+    ) -> None:
+        stitch_interferograms(bursts, fm)
+
+        with pytest.raises(ProductSettingsMismatchError, match="burst_edge_trim") as excinfo:
+            stitch_interferograms(bursts, fm, burst_edge_trim=False)
+
+        assert excinfo.value.differences == {"BURST_EDGE_TRIM_PX": ("4", "0")}
+
+    def test_overwrite_replaces_the_raster(
+        self, fm: FileManager, bursts: list[InterferogramProduct]
+    ) -> None:
+        stitch_interferograms(bursts[:2], fm)
+
+        [result] = stitch_interferograms(bursts, fm, overwrite=True)
+
+        assert _stitched_bursts(fm, result) == "1_IW2,2_IW2,3_IW2"
+
+    def test_nothing_is_written_when_one_existing_raster_differs(
+        self, fm: FileManager, bursts: list[InterferogramProduct]
+    ) -> None:
+        later = _product(1, primary="2026-08-15", secondary="2026-08-27")
+        _write(fm, later, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+        stitch_interferograms([later], fm)
+
+        with pytest.raises(ProductSettingsMismatchError):
+            stitch_interferograms([*bursts, later], fm, burst_edge_trim=False)
+
+        assert len(fm.find(StitchedInterferogram)) == 1
+
+    def test_a_raster_without_the_tags_is_refused(
+        self, fm: FileManager, bursts: list[InterferogramProduct]
+    ) -> None:
+        [result] = stitch_interferograms(bursts, fm, burst_edge_trim=False)
+        _retag(fm, result, drop="STITCHED_BURSTS")
+
+        with pytest.raises(ProductSettingsMismatchError, match="recorded none"):
+            stitch_interferograms(bursts, fm, burst_edge_trim=False)
+
+    def test_a_trim_that_cannot_be_derived_is_refused(
+        self, fm: FileManager, bursts: list[InterferogramProduct]
+    ) -> None:
+        [result] = stitch_interferograms(bursts, fm, burst_edge_trim=False)
+        _retag(fm, result, drop="COHERENCE_WINDOW_RANGE")
+
+        with pytest.raises(ValueError, match="does not record COHERENCE_WINDOW_RANGE"):
+            stitch_interferograms(bursts, fm)
+
+
+def test_stitched_product_keeps_the_day_of_its_dates() -> None:
+    burst = _product(1, primary="2026-08-03 05:30:01", secondary="2026-08-15 05:30:02")
+
+    stitched = StitchedInterferogram.from_interferogram(burst)
+
+    assert stitched.date_primary == Timestamp("2026-08-03")
+    assert stitched.baseline_days == 12
+    assert stitched.product_type == "IFG_STITCHED"
+
+
+def test_stitched_product_refuses_an_unknown_pass_direction() -> None:
+    with pytest.raises(ValueError, match="pass_direction"):
+        StitchedInterferogram(
+            rel_orbit_number=66,
+            # pyrefly: ignore[bad-argument-type]  # the invalid value under test
+            pass_direction="Sideways",
+            polarization="VV",
+            date_primary=Timestamp("2026-08-03"),
+            date_secondary=Timestamp("2026-08-15"),
+        )

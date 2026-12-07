@@ -886,6 +886,26 @@ class TestRejectsNonUtmCrs:
             client.create_interferogram(pair, crs=4326, config=InterferogramConfig())
 
 
+def test_pair_methods_reject_each_others_config(client: SNAPClient) -> None:
+    """Refused before GPT runs: a graph built from the other config makes another product."""
+    pair = BurstPair(_make_burst("2022-01-01"), _make_burst("2022-01-13"))
+
+    with (
+        patch.object(client, "_run_gpt") as run_gpt,
+        pytest.raises(TypeError, match="must be a CoherenceConfig"),
+    ):
+        # pyrefly: ignore [bad-argument-type]  # the wrong type is what is under test
+        client.create_coherence(pair, crs=32632, config=InterferogramConfig())
+    run_gpt.assert_not_called()
+    with (
+        patch.object(client, "_run_gpt") as run_gpt,
+        pytest.raises(TypeError, match="must be an InterferogramConfig"),
+    ):
+        # pyrefly: ignore [bad-argument-type]  # the wrong type is what is under test
+        client.create_interferogram(pair, crs=32632, config=CoherenceConfig())
+    run_gpt.assert_not_called()
+
+
 class TestAutoCrs:
     """``crs="auto"`` geocodes each burst or pair in the UTM zone of its footprint."""
 

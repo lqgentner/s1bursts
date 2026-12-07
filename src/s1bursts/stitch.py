@@ -10,7 +10,6 @@ mix the phase of two bursts.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
 import logging
 import math
 from pathlib import Path
@@ -26,27 +25,25 @@ from s1bursts import _mosaic
 from s1bursts.baseline import perpendicular_baseline
 from s1bursts.burst import Burst
 from s1bursts.errors import InconsistentInputsError
+from s1bursts.product import StitchedInterferogram
+from s1bursts.product_tags import stitched_interferogram_metadata
+from s1bursts.resolution_weighter import _agreed_tags
+from s1bursts.settings_check import _check_stitched
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
     from numpy.typing import NDArray
-    from pandas import Timestamp
     from rasterio.crs import CRS
     from upath import UPath
 
     from s1bursts.filemanager import FileManager
     from s1bursts.product import InterferogramProduct
 
-type PairKey = tuple[int, Timestamp, Timestamp]
-
 logger = logging.getLogger(__name__)
 
 # Bands of a per-burst interferogram product, 1-based.
 _REAL, _IMAG, _COHERENCE = 1, 2, 3
-
-_STITCHED_BANDS = ("phase", "coherence")
-_STITCHED_UNITS = ("rad", "")
 
 _DEFAULT_PROFILE: dict[str, object] = {
     "driver": "COG",
@@ -60,132 +57,100 @@ _DEFAULT_PROFILE: dict[str, object] = {
 }
 
 
-@dataclass(frozen=True)
-class StitchedInterferogram:
-    """One orbit and pair, stitched from its bursts.
-
-    Parameters
-    ----------
-    path
-        The written raster.
-    rel_orbit_number
-        Relative orbit.
-    date_primary
-        Primary acquisition date.
-    date_secondary
-        Secondary acquisition date.
-    sources
-        The per-burst products, in tie-break order.
-    """
-
-    path: Path | UPath
-    rel_orbit_number: int
-    date_primary: Timestamp
-    date_secondary: Timestamp
-    sources: tuple[InterferogramProduct, ...]
-
-
-def stitched_name(products: Sequence[InterferogramProduct]) -> str:
-    """File name of the stitched interferogram of one orbit and pair.
-
-    Parameters
-    ----------
-    products
-        Per-burst products of one orbit and pair.
-
-    Returns
-    -------
-    str
-        For example ``S1_IFG12_O066D_VV_20260803_20260815.tif``.
-    """
-    first = products[0]
-    direction = first.pass_direction[0]
-    return (
-        f"S1_IFG{first.baseline_days}_O{first.rel_orbit_number:03d}{direction}_"
-        f"{first.polarization}_{first.date_primary:%Y%m%d}_{first.date_secondary:%Y%m%d}.tif"
-    )
-
-
 def stitch_interferograms(
     products: Iterable[InterferogramProduct],
     manager: FileManager,
-    out_dir: Path | UPath,
     *,
     burst_edge_trim: bool = True,
+    overwrite: bool = False,
     profile: Mapping[str, object] | None = None,
 ) -> list[StitchedInterferogram]:
-    """Stitch per-burst interferograms into one raster per orbit and pair.
+    """Stitch per-burst interferograms into one raster per orbit, polarization and pair.
 
-    The output covers every burst of its orbit and pair, on their shared grid.
-    It holds the wrapped phase in radians, the angle of the stitched complex
-    interferogram, and the coherence. Its tags are those all its bursts share.
+    Each raster covers the bursts given for it, on their shared grid, and is
+    written to the file manager's ``comp_dir``. It holds the wrapped phase in
+    radians, the angle of the stitched complex interferogram, and the
+    coherence. Its name states the orbit and pair but not the bursts, so one
+    directory holds one extent per orbit and pair.
 
     Parameters
     ----------
     products
-        Per-burst interferogram products, of any number of orbits and pairs.
+        Per-burst interferogram products, of any number of orbits,
+        polarizations and pairs.
     manager
-        File manager that locates the products.
-    out_dir
-        Directory, local or S3, that receives the stitched rasters.
+        File manager that locates the products and the stitched rasters.
     burst_edge_trim
         Drop the pixels along each burst's data edge that the coherence window
         or multilooking has darkened. ``False`` keeps every pixel.
+    overwrite
+        Stitch again what already exists. By default an existing raster is
+        kept if it was stitched from the same bursts with the same trim.
     profile
         Overrides of the output profile, a zstd-compressed float32 COG.
 
     Returns
     -------
     list of StitchedInterferogram
-        One entry per orbit and pair, ordered by orbit and date.
+        One product per orbit, polarization and pair, ordered by orbit and
+        date, including those kept as existing.
 
     Raises
     ------
     InconsistentInputsError
-        If the products of one orbit and pair differ in CRS, pixel size or
-        grid, or in a processing setting they record.
+        If the products of one raster differ in CRS, pixel size or grid, or
+        in the processing settings, DEM or SNAP version they record.
+    ProductSettingsMismatchError
+        If ``overwrite`` is false and an existing raster was stitched from
+        other bursts or with another trim, or records neither. Nothing is
+        written then.
     """
-    groups: defaultdict[PairKey, list[InterferogramProduct]] = defaultdict(list)
+    groups: defaultdict[StitchedInterferogram, dict[InterferogramProduct, None]] = defaultdict(
+        dict
+    )
     for product in sorted(products, key=lambda p: (p.burst_id, p.sub_swath)):
-        # Neighbouring bursts are acquired seconds apart: group by day.
-        key = (
-            product.rel_orbit_number,
-            product.date_primary.normalize(),
-            product.date_secondary.normalize(),
-        )
-        groups[key].append(product)
+        # A dict, so that a product given twice is stitched once.
+        groups[StitchedInterferogram.from_interferogram(product)][product] = None
+    ordered = sorted(
+        groups,
+        key=lambda s: (s.rel_orbit_number, s.date_primary, s.date_secondary, s.polarization),
+    )
+    # Every existing raster is checked before the first is written.
+    pending = []
+    for stitched in ordered:
+        path = manager.get_product_path(stitched)
+        if not overwrite and path.exists():
+            _check_stitched(path, list(groups[stitched]), burst_edge_trim=burst_edge_trim)
+            logger.debug("stitched interferogram already exists: '%s'", path.name)
+        else:
+            pending.append(stitched)
     out_profile = {**_DEFAULT_PROFILE, **(profile or {})}
-    return [
+    for stitched in pending:
         _stitch_one(
-            members, manager, out_dir, burst_edge_trim=burst_edge_trim, profile=out_profile
+            stitched,
+            list(groups[stitched]),
+            manager,
+            burst_edge_trim=burst_edge_trim,
+            profile=out_profile,
         )
-        for _, members in sorted(groups.items())
-    ]
+    return ordered
 
 
 def _stitch_one(
+    stitched: StitchedInterferogram,
     members: Sequence[InterferogramProduct],
     manager: FileManager,
-    out_dir: Path | UPath,
     *,
     burst_edge_trim: bool,
     profile: Mapping[str, object],
-) -> StitchedInterferogram:
+) -> None:
     paths = [manager.get_product_path(p) for p in members]
     crs, res, tags = _shared_grid(paths)
     bounds = _union_bounds(paths)
     margin = math.ceil(_mosaic.EDGE_SEARCH_MARGIN_M / res)
-    trim_px = (
-        max(
-            _mosaic.auto_edge_trim_px(tags, coherence=True, grid_spacing=res),
-            _mosaic.auto_edge_trim_px(tags, coherence=False, grid_spacing=res),
-        )
-        if burst_edge_trim
-        else 0
-    )
-    first = members[0]
-    key = (first.rel_orbit_number, first.date_primary.normalize())
-    label = f"orbit {first.rel_orbit_number} {first.date_primary:%Y-%m-%d}"
+    trim_px = _mosaic.stitch_edge_trim_px(tags, grid_spacing=res) if burst_edge_trim else 0
+    key = (stitched.rel_orbit_number, stitched.date_primary)
+    label = f"orbit {stitched.rel_orbit_number} {stitched.date_primary:%Y-%m-%d}"
 
     # The midline index comes from the coherence band, whose footprint the
     # complex pair shares; the same index then selects every band.
@@ -208,16 +173,14 @@ def _stitch_one(
     del real, imag
 
     west, _, _, north = bounds
-    out_transform = Affine(res, 0.0, west, 0.0, -res, north)
-    out_tags = {
-        **tags,
-        "MEASUREMENT_TYPE": "Wrapped interferogram",
-        "STITCHED_BURSTS": ",".join(f"{p.burst_id}_{p.sub_swath}" for p in members),
-        "STITCH_METHOD": "midline of each burst overlap, not averaged",
-        "BURST_EDGE_TRIM_PX": str(trim_px),
-        **_geometry_tags(members, manager),
-    }
-    dst = out_dir / stitched_name(members)
+    metadata = stitched_interferogram_metadata(
+        stitched,
+        bursts=members,
+        burst_edge_trim_px=trim_px,
+        source_tags=tags,
+        perpendicular_baseline_m=_perpendicular_baseline(members, manager),
+    )
+    dst = manager.get_product_path(stitched)
     dst.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="s1bursts-stitch-") as tmp:
         staging = Path(tmp) / "stitched.tif"
@@ -229,7 +192,7 @@ def _stitch_one(
             "height": height,
             "width": width,
             "crs": crs,
-            "transform": out_transform,
+            "transform": Affine(res, 0.0, west, 0.0, -res, north),
             "nodata": float("nan"),
             "tiled": True,
             "compress": "zstd",
@@ -241,30 +204,19 @@ def _stitch_one(
             staging,
             dst,
             dict(profile),
-            band_names=list(_STITCHED_BANDS),
-            tags=out_tags,
-            band_tags=[{"LAYER_NAME": name} for name in _STITCHED_BANDS],
-            units=list(_STITCHED_UNITS),
+            band_names=metadata.band_names,
+            tags=metadata.tags,
+            band_tags=metadata.band_tags,
+            units=metadata.units,
             move=True,
         )
-    return StitchedInterferogram(
-        path=dst,
-        rel_orbit_number=first.rel_orbit_number,
-        date_primary=first.date_primary,
-        date_secondary=first.date_secondary,
-        sources=tuple(members),
-    )
 
 
 def _shared_grid(paths: Sequence[Path | UPath]) -> tuple[CRS, float, dict[str, str]]:
-    """CRS and pixel size of the bursts, and the tags whose value they all share.
-
-    A tag that differs between bursts, such as the burst ID, describes no
-    stitched raster and is left out.
-    """
+    """CRS and pixel size of the bursts, and the tags they agree on, as ``_agreed_tags``."""
     with rasterio_open(paths[0]) as src:
         crs, ref, (res, res_y) = src.crs, src.transform, src.res
-        shared = dict(src.tags())
+        every_tags = [dict(src.tags())]
     if res != res_y:
         msg = f"'{paths[0].name}' has non-square pixels {(res, res_y)}."
         raise InconsistentInputsError(msg)
@@ -276,9 +228,8 @@ def _shared_grid(paths: Sequence[Path | UPath]) -> tuple[CRS, float, dict[str, s
             if not _aligned(src.transform, ref, res):
                 msg = f"'{path.name}' is offset from the other bursts by a fraction of a pixel."
                 raise InconsistentInputsError(msg)
-            tags = src.tags()
-        shared = {k: v for k, v in shared.items() if tags.get(k) == v}
-    return crs, float(res), shared
+            every_tags.append(dict(src.tags()))
+    return crs, float(res), _agreed_tags(every_tags)
 
 
 # Largest offset, in pixels, still read as grid-aligned.
@@ -340,15 +291,10 @@ def _select(
     return out
 
 
-__all__ = ["StitchedInterferogram", "stitch_interferograms", "stitched_name"]
-
-
-def _geometry_tags(
+def _perpendicular_baseline(
     members: Sequence[InterferogramProduct], manager: FileManager
-) -> dict[str, str]:
-    """Pass and look direction, and the perpendicular baseline if the SLCs are at hand."""
-    first = members[0]
-    tags = {"PASS_DIRECTION": first.pass_direction, "LOOK_DIRECTION": "right"}
+) -> float | None:
+    """Mean perpendicular baseline of the bursts in metres, None unless every SLC is at hand."""
     baselines = []
     for p in members:
         primary, secondary = (
@@ -370,10 +316,9 @@ def _geometry_tags(
                 p.burst_id,
                 p.sub_swath,
             )
-            return tags
+            return None
         baselines.append(perpendicular_baseline(primary, secondary))
-    tags["PERPENDICULAR_BASELINE"] = f"{np.mean(baselines):.1f} m"
-    tags["PERPENDICULAR_BASELINE_SIGN"] = (
-        "positive when the secondary orbit lies above the primary's line of sight"
-    )
-    return tags
+    return float(np.mean(baselines))
+
+
+__all__ = ["StitchedInterferogram", "stitch_interferograms"]
