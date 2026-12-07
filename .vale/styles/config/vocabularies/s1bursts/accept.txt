@@ -9,6 +9,8 @@ COGs
 conda
 configs?
 coregistered
+coregisters
+coregistration
 CPUs
 decorrelates
 DEM('s|s)?
@@ -26,7 +28,7 @@ Geoscience
 goldens
 Herrmann
 Hogenson
-interferograms?
+[Ii]nterferograms?
 Konkordiaplatz
 Kristenson
 Martigny
@@ -44,6 +46,7 @@ quantiles?
 rasterio
 regexes
 reprojected
+resample
 resampled
 resampling
 retagged
@@ -61,6 +64,9 @@ SNAP('s)?
 snowcovers
 snowpack
 Strozzi
+Bonforte
+Guglielmino
+Puglisi
 suppressions
 toolchain
 topsApp

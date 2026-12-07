@@ -8,6 +8,40 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 ## [Unreleased]
 
+Interferograms are back, as an experimental product: the phase is not yet
+validated against an independent processor.
+
+### Added
+
+- `BurstProcessor.create_interferograms()` and `InterferogramConfig` make a
+  geocoded interferogram per burst pair, with the bands `ifg_real`, `ifg_imag`
+  and `coherence`. The real and imaginary parts are geocoded as a complex pair,
+  so the phase is never interpolated as an angle. The coherence band equals the
+  coherence product of the same pair, window, phase removal and looks.
+- `stitch_interferograms()` joins the per-burst interferograms of one relative
+  orbit, polarization and pair into a `StitchedInterferogram`: one raster on
+  the bursts' own grid with the wrapped `phase` in radians and the `coherence`,
+  cut at the midline of each burst overlap. `FileManager.find()` finds it, and
+  a rerun skips it unless the bursts or the edge trim changed.
+- `CoherenceConfig(multilook=...)` averages the coherence over looks after
+  estimation, as `InterferogramConfig(multilook=...)` does for an
+  interferogram. The default, `None`, leaves coherence products unchanged.
+- `CoregisteredConfig`, the shared base of `CoherenceConfig` and
+  `InterferogramConfig`.
+
+### Changed
+
+- **Breaking:** the `compose_*` methods of `ResolutionWeighter` raise
+  `TypeError` for a product of another type than the one they composite,
+  subclasses included. Before, `compose_rtc_lrw()` composited GTC products as
+  if they were RTC, and `compose_coherence_by_pass()` read band 1 of an
+  interferogram as coherence. Pass each method its own product type:
+  `RTCProduct` to `compose_rtc_lrw()` and `compose_rtc_by_pass()`,
+  `GTCProduct` to `compose_gtc_by_pass()`, and `CoherenceProduct` to the
+  coherence composers.
+- The warning `SNAPConfig` logs for an undetermined SNAP version no longer
+  names a product type.
+
 ## [0.9.0] - 2026-11-07
 
 Composites now join bursts at the midline of their overlap, without their
