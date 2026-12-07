@@ -121,7 +121,9 @@ reference:
         - snap_graph.RTCConfig
         - snap_graph.GTCConfig
         - snap_graph.CoherenceConfig
+        - snap_graph.InterferogramConfig
         - snap_graph.BackscatterConfig
+        - snap_graph.CoregisteredConfig
         - snap_graph.GeocodingConfig
 
     - title: Storage
@@ -147,6 +149,7 @@ reference:
         - product.RTCProduct
         - product.GTCProduct
         - product.CoherenceProduct
+        - product.InterferogramProduct
 
     - title: Composite products
       desc: >-
@@ -159,6 +162,14 @@ reference:
         - product.CohPassComposite
         - product.GTCPassComposite
         - product.Layer
+
+    - title: Stitched interferograms
+      desc: >-
+        The per-burst interferograms of one orbit and pair, joined into a
+        single raster of wrapped phase and coherence.
+      contents:
+        - stitch.stitch_interferograms
+        - product.StitchedInterferogram
 
     - title: Results and errors
       desc: >-
@@ -202,6 +213,7 @@ reference:
         - snap_graph.xml_to_mermaid
         - snap_graph.build_backscatter_graph
         - snap_graph.build_coherence_graph
+        - snap_graph.build_interferogram_graph
 
 # Jupyter Kernel
 # --------------

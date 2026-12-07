@@ -93,7 +93,25 @@ The product contains the coherence magnitude: the absolute value of the complex
 correlation between the two acquisitions, estimated over a small window of
 neighboring pixels set by `CoherenceConfig(window=...)`. A larger window gives
 smoother values at a coarser resolution. The phase of the correlation is not
-kept, and s1bursts makes no interferograms. ASF's
+kept.
+
+## Interferograms
+
+`create_interferograms()` keeps the phase as well. It takes the same pairs
+and writes the real and imaginary parts of the interferogram beside the
+coherence. `stitch_interferograms()` then joins the bursts of one orbit and
+pair into one raster of wrapped phase:
+
+```{.python}
+from s1bursts import stitch_interferograms
+
+interferograms = processor.create_interferograms(pairs, crs="auto")
+stitched = stitch_interferograms(interferograms.products, fm)
+```
+
+The [interferogram tutorial](etna-interferogram.qmd) shows both steps.
+Interferograms are experimental: the phase is wrapped, and it is not yet
+validated against another processor. ASF's
 [HyP3 burst InSAR](https://hyp3-docs.asf.alaska.edu/guides/burst_insar_product_guide)
 products cover the same bursts with wrapped and unwrapped phase.
 
