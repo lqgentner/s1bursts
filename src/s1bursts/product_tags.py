@@ -964,7 +964,7 @@ def _pair_tags(
 ) -> dict[str, str]:
     """Tags of a pair product whose coherence was estimated with ``config``."""
     win_rg, win_az = config.window
-    return {
+    tags = {
         **_burst(product, config=config, snap_version=snap_version),
         "MEASUREMENT_TYPE": "Coherence",
         "POLARIZATION": product.polarization,
@@ -981,6 +981,9 @@ def _pair_tags(
         "COHERENCE_BIAS_CORRECTED": bias_corrected,
         "LOCAL_PHASE_RAMP_REMOVED": phase_ramp_removed,
     }
+    if config.multilook is not None:
+        tags["MULTILOOK_RANGE"], tags["MULTILOOK_AZIMUTH"] = map(str, config.multilook)
+    return tags
 
 
 def coherence_metadata(
@@ -1073,8 +1076,6 @@ def interferogram_metadata(
         ),
         "MEASUREMENT_TYPE": "Interferogram",
     }
-    if config.multilook is not None:
-        tags["MULTILOOK_RANGE"], tags["MULTILOOK_AZIMUTH"] = map(str, config.multilook)
     # The complex parts are not a power quantity on their own, so no band has a unit.
     return RasterMetadata(
         tags=tags,
