@@ -958,7 +958,7 @@ wheels = [
 
 [[package]]
 name = "freezebase"
-version = "0.12.0"
+version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "affine" },
@@ -976,9 +976,9 @@ dependencies = [
     { name = "tenacity" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/85/b9/fae2c1672a40c62a928321e46109d6a2aed5b1b90030178dd40e50173687/freezebase-0.12.0.tar.gz", hash = "sha256:60198b7f99aaa192bc7bc99b0a6e1bdbaa18af4ccd853a38bfccfba108e23ac7", size = 771425, upload-time = "2026-11-24T19:44:37.678Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a0/14/faf78d7c00d6b29e7b0c1a083735d3336504a6b4d091dae77a1863fe6c42/freezebase-0.13.0.tar.gz", hash = "sha256:b3ce1172a41ca258bb586ebdf73293261f60ea99af0b1f47555b3f14806f8436", size = 773489, upload-time = "2026-11-27T10:14:17.488Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/96/f572fa9ec2f9650d5749a22be1118e4fc48a3dced508e520379c8773a774/freezebase-0.12.0-py3-none-any.whl", hash = "sha256:d90d8ba4cd97cc1ef346d3bf61db0b8321e56b79daa0ae605f82e64c284d97c9", size = 115617, upload-time = "2026-11-24T19:44:36.21Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/21/c5abfeb7f91d4ac614b544c059fb0e3ff3483617a5ab312b4efeeec46aa5/freezebase-0.13.0-py3-none-any.whl", hash = "sha256:e9a68ac92810c6af904c82ecfb3f241888552607c3009d658031c5bc2b6c0553", size = 116186, upload-time = "2026-11-27T10:14:16.075Z" },
 ]
 
 [package.optional-dependencies]
@@ -3733,7 +3733,7 @@ validation = [
 [package.metadata]
 requires-dist = [
     { name = "affine", specifier = ">=3" },
-    { name = "freezebase", extras = ["s3"], specifier = ">=0.11,<0.13" },
+    { name = "freezebase", extras = ["s3"], specifier = ">=0.11,<0.14" },
     { name = "geopandas", specifier = ">=1.1" },
     { name = "lxml", specifier = ">=5" },
     { name = "numpy", specifier = ">=2.0" },
