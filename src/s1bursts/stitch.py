@@ -55,6 +55,8 @@ _DEFAULT_PROFILE: dict[str, object] = {
     "compress": "zstd",
     "predictor": 3,
     "blocksize": 512,
+    # A wrapped angle cannot be averaged, and GDAL would default to cubic.
+    "overview_resampling": "nearest",
 }
 
 

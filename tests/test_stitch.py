@@ -57,7 +57,7 @@ def _write(
     *,
     west: float,
     width: int,
-    phase: float,
+    phase: float | np.ndarray,
     coherence: float,
     crs: str = "EPSG:32632",
     tags: dict[str, str] | None = None,
@@ -65,8 +65,9 @@ def _write(
     path = fm.get_product_path(product)
     path.parent.mkdir(parents=True, exist_ok=True)
     height = 200
-    real = np.full((height, width), np.cos(phase), dtype=np.float32)
-    imag = np.full((height, width), np.sin(phase), dtype=np.float32)
+    angle = np.broadcast_to(np.asarray(phase, dtype=np.float32), (height, width))
+    real = np.cos(angle)
+    imag = np.sin(angle)
     coh = np.full((height, width), coherence, dtype=np.float32)
     profile = {
         "driver": "GTiff",
@@ -147,6 +148,22 @@ def test_one_raster_per_orbit_and_pair(fm: FileManager, tmp_path: Path) -> None:
         "S1_IFG12_O066D_VV_20260809_20260821.tif",
         "S1_IFG12_O139D_VV_20260803_20260815.tif",
     ]
+
+
+def test_overviews_do_not_average_the_wrapped_phase(fm: FileManager, tmp_path: Path) -> None:
+    # Fringes one pixel wide: an averaged or cubic overview would show ~0 rad.
+    width = 1100
+    phase = np.where(np.arange(width) % 2 == 0, 3.0, -3.0)
+    _write(fm, _product(1), west=400_000.0, width=width, phase=phase, coherence=0.5)
+
+    (result,) = stitch_interferograms([_product(1)], fm, tmp_path / "out", burst_edge_trim=False)
+
+    with rasterio_open(result.path) as ds:
+        assert ds.overviews(1)
+        assert ds.tags(ns="IMAGE_STRUCTURE")["OVERVIEW_RESAMPLING"] == "NEAREST"
+    with rasterio_open(result.path, overview_level=0) as ov:
+        values = ov.read(1)
+    np.testing.assert_allclose(np.abs(values[np.isfinite(values)]), 3.0, atol=1e-5)
 
 
 def test_bursts_seconds_apart_share_one_raster(fm: FileManager, tmp_path: Path) -> None:
