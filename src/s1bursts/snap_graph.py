@@ -90,9 +90,8 @@ def _new_node(graph: Element, node_id: str, operator: str, sources: list[str]) -
     return node
 
 
-def _new_params(node: Element, *, class_attr: bool = True) -> Element:
-    attrs = {"class": _PARAMS_CLASS} if class_attr else {}
-    return SubElement(node, "parameters", attrs)
+def _new_params(node: Element) -> Element:
+    return SubElement(node, "parameters", {"class": _PARAMS_CLASS})
 
 
 def _dem_attrs(dem: str | Path) -> tuple[str, str | None]:
@@ -291,6 +290,8 @@ def _interferogram(
     node_id: str,
     source: str,
     *,
+    win_az: int,
+    win_rg: int,
     subtract_flat_earth_phase: bool,
     subtract_topographic_phase: bool,
     dem: str | Path,
@@ -304,11 +305,12 @@ def _interferogram(
     _add_param(p, "srpPolynomialDegree", 5)
     _add_param(p, "srpNumberPoints", 501)
     _add_param(p, "orbitDegree", 3)
-    _add_param(p, "includeCoherence", value=False)
-    _add_param(p, "cohWinAz", 3)
-    _add_param(p, "cohWinRg", 15)
-    # Pinned off for the reason given in `_coherence`. Unused while
-    # includeCoherence is off, but written so the graph states it.
+    # The operator's own coherence is the estimate `Coherence` makes with its
+    # bias correction and phase-ramp removal off, which this operator lacks.
+    _add_param(p, "includeCoherence", value=True)
+    _add_param(p, "cohWinAz", win_az)
+    _add_param(p, "cohWinRg", win_rg)
+    # Pinned off for the reason given in `_coherence`.
     _add_param(p, "squarePixel", value=False)
     _add_param(p, "subtractTopographicPhase", subtract_topographic_phase)
     _add_param(p, "demName", dem_name)
@@ -320,14 +322,6 @@ def _interferogram(
     _add_param(p, "outputTopoPhase", value=False)
     _add_param(p, "outputElevation", value=False)
     _add_param(p, "outputLatLon", value=False)
-    return node_id
-
-
-def _band_select(graph: Element, node_id: str, source: str, *, pattern: str) -> str:
-    node = _new_node(graph, node_id, "BandSelect", [source])
-    # BandSelect's <parameters> carries no class attribute in SNAP's own graphs.
-    p = _new_params(node, class_attr=False)
-    _add_param(p, "bandNamePattern", pattern)
     return node_id
 
 
@@ -666,8 +660,11 @@ def _ifg_replace_zeros_target_bands() -> list[dict[str, Any]]:
         {
             "name": "coherence",
             "type": "float32",
+            # The coherence graph's expression, so the band is the coherence
+            # product's. An SLC sample that is zero inside the burst has no
+            # phase, but the window around it still estimates a coherence.
             "expression": (
-                f"{cond} and coh_${{swath}}_${{polarization}}_${{date1}}_${{date2}} > 0 ? "
+                f"coh_${{swath}}_${{polarization}}_${{date1}}_${{date2}} > 0 ? "
                 f"coh_${{swath}}_${{polarization}}_${{date1}}_${{date2}} : {_SENTINEL_EXPR}"
             ),
             # Terrain-Correction with outputComplex compares every band's unit
@@ -797,74 +794,39 @@ def build_coherence_graph(
     return _emit_xml(g)
 
 
-def _build_ifg_branched_graph(
-    g: Element,
-    cfg: InterferogramConfig,
-    *,
-    snap_version: tuple[int, ...] | None,
-) -> str:
-    """Emit the Interferogram, Coherence and intensity branches and merge them.
-
-    The coherence comes from the same ``Coherence`` operator as
-    ``CoherenceConfig``, so the estimator is the one the coherence product
-    uses. The intensities only mark the SLC zero fill. Returns the id of the
-    deburst node at the merge tail.
-    """
-    correct_coherence_bias, remove_local_phase_ramp = _coherence_option_values(cfg, snap_version)
-    _interferogram(
-        g,
-        "Interferogram",
-        "Back-Geocoding",
-        subtract_flat_earth_phase=cfg.subtract_flat_earth_phase,
-        subtract_topographic_phase=cfg.subtract_topographic_phase,
-        dem=cfg.dem,
-        nodata=cfg.external_dem_nodata,
-        apply_egm=cfg.external_dem_apply_egm,
-    )
-    _band_select(g, "IfgSelect", "Interferogram", pattern="[iq]_ifg_.*")
-    win_rg, win_az = cfg.window
-    _coherence(
-        g,
-        "Coherence",
-        "Back-Geocoding",
-        win_az=win_az,
-        win_rg=win_rg,
-        subtract_flat_earth_phase=cfg.subtract_flat_earth_phase,
-        subtract_topographic_phase=cfg.subtract_topographic_phase,
-        correct_coherence_bias=correct_coherence_bias,
-        remove_local_phase_ramp=remove_local_phase_ramp,
-        dem=cfg.dem,
-        nodata=cfg.external_dem_nodata,
-        apply_egm=cfg.external_dem_apply_egm,
-    )
-    _band_select(g, "CohSelect", "Coherence", pattern="coh_.*")
-    _band_maths(
-        g,
-        "IntensityBands",
-        "Back-Geocoding",
-        target_bands=_intensity_target_bands(snap_version),
-        include_variables_element=False,
-    )
-    _band_merge(g, "BandMerge", ["IfgSelect", "CohSelect", "IntensityBands"])
-    return _topsar_deburst(g, "TOPSAR-Deburst", "BandMerge")
-
-
 def build_interferogram_graph(
     cfg: InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None = None,
 ) -> str:
-    """Branched SLC→(Ifg | Coherence | intensities)→merge→deburst→Terrain-Correction graph.
+    """Branched SLC→(Interferogram | intensities)→merge→deburst→Terrain-Correction graph.
 
-    Raises
-    ------
-    ConfigurationError
-        If ``correct_coherence_bias`` or ``remove_local_phase_ramp`` is
-        enabled but ``snap_version`` is older than 14 or unknown.
+    The intensities only mark the SLC zero fill.
     """
     g = _new_graph()
-    _build_pair_prefix(g, cfg)
-    src = _build_ifg_branched_graph(g, cfg, snap_version=snap_version)
+    src = _build_pair_prefix(g, cfg)
+    win_rg, win_az = cfg.window
+    _interferogram(
+        g,
+        "Interferogram",
+        src,
+        win_az=win_az,
+        win_rg=win_rg,
+        subtract_flat_earth_phase=cfg.subtract_flat_earth_phase,
+        subtract_topographic_phase=cfg.subtract_topographic_phase,
+        dem=cfg.dem,
+        nodata=cfg.external_dem_nodata,
+        apply_egm=cfg.external_dem_apply_egm,
+    )
+    _band_maths(
+        g,
+        "IntensityBands",
+        src,
+        target_bands=_intensity_target_bands(snap_version),
+        include_variables_element=False,
+    )
+    _band_merge(g, "BandMerge", ["Interferogram", "IntensityBands"])
+    src = _topsar_deburst(g, "TOPSAR-Deburst", "BandMerge")
     if cfg.multilook is not None:
         rg, az = cfg.multilook
         # outputIntensity off averages i and q, the complex interferogram,
@@ -1161,14 +1123,37 @@ class GTCConfig(BackscatterConfig):
         return ["beta0"]
 
 
-class CoherenceConfig(GeocodingConfig):
+class CoregisteredConfig(GeocodingConfig):
+    """Shared configuration of the products made from a coregistered burst pair.
+
+    Inherits every parameter of ``GeocodingConfig``.
+
+    Parameters
+    ----------
+    window
+        Coherence estimation window ``(n_rg, n_az)`` in single-look samples.
+        SNAP's ``squarePixel`` option, which derives the azimuth window from
+        the range window and the scene geometry, is pinned off, so the window
+        given is the window applied.
+    subtract_flat_earth_phase
+        Remove the flat-earth phase.
+    subtract_topographic_phase
+        Remove the topographic phase using ``dem``.
+    """
+
+    window: tuple[_PositiveInt, _PositiveInt] = (25, 5)
+    subtract_flat_earth_phase: bool = True
+    subtract_topographic_phase: bool = True
+
+
+class CoherenceConfig(CoregisteredConfig):
     """Configuration for the coherence pipeline.
 
     Inherits every parameter of ``GeocodingConfig``.
 
     No ``Multilook`` step is applied, unlike ``BackscatterConfig``. It
     would save no runtime, since it can only sit after the coregistration and
-    interferogram stages that dominate this graph, and placing it after the
+    phase-removal stages that dominate this graph, and placing it after the
     ``Coherence`` operator averages coherence magnitudes and so cannot reduce
     the small-window estimator bias. Use ``window`` to set the looks.
 
@@ -1196,9 +1181,6 @@ class CoherenceConfig(GeocodingConfig):
         fringes. Requires SNAP 14, as above.
     """
 
-    window: tuple[_PositiveInt, _PositiveInt] = (25, 5)
-    subtract_flat_earth_phase: bool = True
-    subtract_topographic_phase: bool = True
     correct_coherence_bias: bool = False
     remove_local_phase_ramp: bool = False
 
@@ -1220,13 +1202,17 @@ class CoherenceConfig(GeocodingConfig):
         return build_coherence_graph(self, snap_version=snap_version)
 
 
-class InterferogramConfig(CoherenceConfig):
+class InterferogramConfig(CoregisteredConfig):
     """Configuration for the interferogram pipeline.
 
-    Inherits every parameter of ``CoherenceConfig``, whose ``window`` sets the
-    estimation window of the coherence band. The product holds the real and
-    imaginary parts of the interferogram and the coherence, geocoded as a
-    complex pair so that the phase is never interpolated as an angle.
+    Inherits every parameter of ``CoregisteredConfig``. The product holds the
+    real and imaginary parts of the interferogram and the coherence, geocoded
+    as a complex pair so that the phase is never interpolated as an angle.
+
+    The coherence band is estimated over ``window`` and equals the coherence
+    product of the same pair, window and phase removal made with the default
+    ``CoherenceConfig`` options. Its bias correction and phase-ramp removal
+    are not available here.
 
     Parameters
     ----------
@@ -1241,27 +1227,20 @@ class InterferogramConfig(CoherenceConfig):
     multilook: tuple[_PositiveInt, _PositiveInt] | None = None
 
     @property
-    @override
     def output_bands(self) -> list[str]:
         """Names assigned to the output GeoTIFF bands by the SNAP client."""
         return ["ifg_real", "ifg_imag", "coherence"]
 
     @override
     def to_xml(self, *, snap_version: tuple[int, ...] | None = None) -> str:
-        """Build the interferogram graph XML for this config.
-
-        Raises
-        ------
-        ConfigurationError
-            If ``correct_coherence_bias`` or ``remove_local_phase_ramp`` is
-            enabled but ``snap_version`` is older than 14 or unknown.
-        """
+        """Build the interferogram graph XML for this config."""
         return build_interferogram_graph(self, snap_version=snap_version)
 
 
 __all__ = [
     "BackscatterConfig",
     "CoherenceConfig",
+    "CoregisteredConfig",
     "DEMResamplingMethod",
     "GTCConfig",
     "GeocodingConfig",

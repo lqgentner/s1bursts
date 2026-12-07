@@ -741,6 +741,24 @@ class TestBurstProducts:
         ):
             assert [tags["LAYER_NAME"] for tags in metadata.band_tags] == metadata.band_names
 
+    @pytest.mark.parametrize("snap_version", [None, (13, 0, 0), (14, 0, 0)])
+    def test_interferogram_coherence_is_never_bias_corrected(
+        self, snap_version: tuple[int, ...] | None
+    ) -> None:
+        """Its operator has neither option under any SNAP, so the answer is known."""
+        tags = product_tags.interferogram_metadata(
+            _ifg_burst(), InterferogramConfig(), snap_version=snap_version
+        ).tags
+
+        assert tags["COHERENCE_BIAS_CORRECTED"] == "false"
+        assert tags["LOCAL_PHASE_RAMP_REMOVED"] == "false"
+
+    def test_a_coherence_config_makes_no_interferogram_metadata(self) -> None:
+        with pytest.raises(TypeError, match="InterferogramProduct from CoherenceConfig"):
+            product_tags.burst_metadata(_ifg_burst(), CoherenceConfig())
+        with pytest.raises(TypeError, match="CoherenceProduct from InterferogramConfig"):
+            product_tags.burst_metadata(_coh_burst(), InterferogramConfig())
+
     def test_interferogram_records_the_phase_removals(self) -> None:
         tags = product_tags.interferogram_metadata(
             _ifg_burst(),

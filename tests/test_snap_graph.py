@@ -12,6 +12,7 @@ from s1bursts.errors import ConfigurationError
 from s1bursts.snap_graph import (
     BackscatterConfig,
     CoherenceConfig,
+    CoregisteredConfig,
     GeocodingConfig,
     GTCConfig,
     InterferogramConfig,
@@ -293,15 +294,42 @@ def test_interferogram_output_bands() -> None:
     assert InterferogramConfig().output_bands == ["ifg_real", "ifg_imag", "coherence"]
 
 
-def test_interferogram_coherence_uses_the_coherence_operator_and_window() -> None:
-    """The coherence band is the estimator of the coherence product, at the configured window."""
-    xml = InterferogramConfig(window=(15, 3)).to_xml()
-    coherence = fromstring(xml).find("node[@id='Coherence']")
+def test_interferogram_estimates_its_coherence_at_the_configured_window() -> None:
+    root = fromstring(InterferogramConfig(window=(15, 3)).to_xml())
+    interferogram = root.find("node[@id='Interferogram']/parameters")
 
-    assert coherence is not None
-    assert coherence.findtext("operator") == "Coherence"
-    assert coherence.findtext("parameters/cohWinRg") == "15"
-    assert coherence.findtext("parameters/cohWinAz") == "3"
+    assert interferogram is not None
+    assert interferogram.findtext("includeCoherence") == "true"
+    assert interferogram.findtext("cohWinRg") == "15"
+    assert interferogram.findtext("cohWinAz") == "3"
+    assert interferogram.findtext("squarePixel") == "false"
+    # One operator makes both: a second phase removal would double the heaviest stage.
+    assert "Coherence" not in [node.findtext("operator") for node in root.findall("node")]
+
+
+@pytest.mark.parametrize("snap_version", [None, (13, 0, 0), (14, 0, 0)])
+def test_interferogram_graph_writes_no_option_of_the_coherence_operator(
+    snap_version: tuple[int, ...] | None,
+) -> None:
+    """GPT rejects a parameter its operator does not know, and Interferogram has neither."""
+    xml = InterferogramConfig().to_xml(snap_version=snap_version)
+
+    assert "correctCoherenceBias" not in xml
+    assert "removeLocalPhaseRamp" not in xml
+
+
+@pytest.mark.parametrize("option", ["correct_coherence_bias", "remove_local_phase_ramp"])
+def test_interferogram_config_refuses_the_options_of_the_coherence_operator(option: str) -> None:
+    with pytest.raises(ValidationError):
+        InterferogramConfig.model_validate({option: True})
+
+
+def test_coherence_and_interferogram_configs_are_siblings() -> None:
+    """Neither config is accepted where the other is expected."""
+    assert not isinstance(InterferogramConfig(), CoherenceConfig)
+    assert not isinstance(CoherenceConfig(), InterferogramConfig)
+    assert isinstance(InterferogramConfig(), CoregisteredConfig)
+    assert isinstance(CoherenceConfig(), CoregisteredConfig)
 
 
 def test_interferogram_multilook_averages_the_complex_pair() -> None:

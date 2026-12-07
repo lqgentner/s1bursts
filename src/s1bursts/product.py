@@ -498,6 +498,91 @@ class InterferogramProduct(CoregisteredProduct):
         return "IFG"
 
 
+@dataclass(repr=False, frozen=True)
+class StitchedInterferogram(BaseProduct):
+    """The interferograms of one relative orbit and pair, stitched from their bursts.
+
+    The bursts it covers are those it was stitched from, which its file
+    records in the ``STITCHED_BURSTS`` tag, not its name.
+
+    Parameters
+    ----------
+    rel_orbit_number
+        Relative orbit number.
+    pass_direction
+        Pass direction, ``"Ascending"`` or ``"Descending"``.
+    polarization
+        The polarization.
+    date_primary
+        Day of the primary acquisition.
+    date_secondary
+        Day of the secondary acquisition.
+
+    Raises
+    ------
+    ValueError
+        If ``pass_direction`` is neither ``"Ascending"`` nor ``"Descending"``.
+    """
+
+    rel_orbit_number: int
+    pass_direction: PassDirection
+    polarization: Polarization
+    date_primary: Timestamp
+    date_secondary: Timestamp
+
+    def __post_init__(self) -> None:
+        """Check the pass direction and reduce the dates to their day."""
+        _check_pass_direction(self.pass_direction)
+        # The bursts of one pass are acquired seconds apart, and the name keeps the day.
+        for name in ("date_primary", "date_secondary"):
+            object.__setattr__(self, name, Timestamp(getattr(self, name)).normalize())
+
+    @property
+    @override
+    def product_type(self) -> str:
+        """Get product type identifier."""
+        return "IFG_STITCHED"
+
+    @property
+    def baseline_days(self) -> int:
+        """Calculate temporal baseline in days.
+
+        Returns
+        -------
+        int
+            Temporal baseline in days.
+        """
+        return abs((self.date_secondary - self.date_primary).days)
+
+    @classmethod
+    def from_interferogram(cls, product: InterferogramProduct) -> Self:
+        """Create the stitched product a per-burst interferogram belongs to.
+
+        Parameters
+        ----------
+        product
+            Per-burst interferogram product.
+
+        Returns
+        -------
+        StitchedInterferogram
+            The stitched product of the burst's orbit, polarization and pair.
+
+        Raises
+        ------
+        BurstMapUnavailableError
+            If the product carries no relative orbit number and the burst map
+            has not been downloaded.
+        """
+        return cls(
+            rel_orbit_number=product.rel_orbit_number,
+            pass_direction=product.pass_direction,
+            polarization=product.polarization,
+            date_primary=product.date_primary,
+            date_secondary=product.date_secondary,
+        )
+
+
 _LRW_LAYERS = frozenset({Layer.MEASUREMENT, Layer.QA_NUM, Layer.QA_CQM})
 # Pass composites are unweighted, so there is no resolution to map.
 _PASS_LAYERS = frozenset({Layer.MEASUREMENT, Layer.QA_NUM})

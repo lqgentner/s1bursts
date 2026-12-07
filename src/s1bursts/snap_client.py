@@ -43,7 +43,13 @@ from s1bursts.product import (
     RTCProduct,
 )
 from s1bursts.settings_check import _skip_existing
-from s1bursts.snap_graph import NODATA_SENTINEL, GTCConfig, RTCConfig
+from s1bursts.snap_graph import (
+    NODATA_SENTINEL,
+    CoherenceConfig,
+    GTCConfig,
+    InterferogramConfig,
+    RTCConfig,
+)
 from s1bursts.summary import ErrorResult, OkResult, OperationResult
 
 if TYPE_CHECKING:
@@ -55,7 +61,6 @@ if TYPE_CHECKING:
     from s1bursts.config import SNAPSettings
     from s1bursts.filemanager import FileManager
     from s1bursts.product_tags import RasterMetadata
-    from s1bursts.snap_graph import CoherenceConfig, InterferogramConfig
 
 logger = logging.getLogger(__name__)
 
@@ -993,6 +998,8 @@ class SNAPClient:
 
         Raises
         ------
+        TypeError
+            If ``config`` is not a ``CoherenceConfig``.
         ValueError
             If ``crs`` is not a WGS 84 / UTM zone. Raised, not recorded,
             because a wrong ``crs`` would fail every burst. Under ``"auto"``,
@@ -1011,6 +1018,9 @@ class SNAPClient:
             If the product exists, ``overwrite`` is ``False``, and it cannot
             be read to check its settings.
         """
+        if not isinstance(config, CoherenceConfig):
+            msg = f"`config` must be a CoherenceConfig, received '{type(config).__name__}'."
+            raise TypeError(msg)
         try:
             product = CoherenceProduct.from_burst_pair(pair, crs=crs)
         except NoUTMZoneError as err:
@@ -1111,6 +1121,8 @@ class SNAPClient:
 
         Raises
         ------
+        TypeError
+            If ``config`` is not an ``InterferogramConfig``.
         ValueError
             If ``crs`` is not a WGS 84 / UTM zone. Raised, not recorded,
             because a wrong ``crs`` would fail every burst. Under ``"auto"``,
@@ -1128,6 +1140,9 @@ class SNAPClient:
             If the product exists, ``overwrite`` is ``False``, and it cannot
             be read to check its settings.
         """
+        if not isinstance(config, InterferogramConfig):
+            msg = f"`config` must be an InterferogramConfig, received '{type(config).__name__}'."
+            raise TypeError(msg)
         try:
             product = InterferogramProduct.from_burst_pair(pair, crs=crs)
         except NoUTMZoneError as err:

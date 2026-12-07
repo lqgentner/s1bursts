@@ -120,6 +120,19 @@ def auto_edge_trim_px(tags: Mapping[str, str], *, coherence: bool, grid_spacing:
     return math.ceil(round(fade_m / grid_spacing, 6))
 
 
+def stitch_edge_trim_px(tags: Mapping[str, str], *, grid_spacing: float) -> int:
+    """Return how many pixels along a burst's data edge an interferogram's settings darken.
+
+    An interferogram has a coherence window and may be multilooked, so the
+    wider of the two rules of ``auto_edge_trim_px`` applies, which also names
+    what this raises.
+    """
+    return max(
+        auto_edge_trim_px(tags, coherence=True, grid_spacing=grid_spacing),
+        auto_edge_trim_px(tags, coherence=False, grid_spacing=grid_spacing),
+    )
+
+
 def trim(
     product: ComposableProduct, padded: NDArray[np.float32], margin: int, trim_px: int
 ) -> TrimmedBurst:
