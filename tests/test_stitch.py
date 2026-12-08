@@ -61,17 +61,18 @@ def _write(
     west: float,
     width: int,
     phase: float | np.ndarray,
-    coherence: float,
+    coherence: float | np.ndarray,
     crs: str = "EPSG:32632",
     tags: dict[str, str] | None = None,
+    north: float = 5_100_000.0,
+    height: int = 200,
 ) -> None:
     path = fm.get_product_path(product)
     path.parent.mkdir(parents=True, exist_ok=True)
-    height = 200
     angle = np.broadcast_to(np.asarray(phase, dtype=np.float32), (height, width))
     real = np.cos(angle)
     imag = np.sin(angle)
-    coh = np.full((height, width), coherence, dtype=np.float32)
+    coh = np.broadcast_to(np.asarray(coherence, dtype=np.float32), (height, width))
     profile = {
         "driver": "GTiff",
         "dtype": "float32",
@@ -79,7 +80,7 @@ def _write(
         "height": height,
         "width": width,
         "crs": crs,
-        "transform": from_origin(west, 5_100_000.0, _RES, _RES),
+        "transform": from_origin(west, north, _RES, _RES),
         "nodata": float("nan"),
     }
     with rasterio_open(path, "w", **profile) as ds:
@@ -131,6 +132,41 @@ def test_overlap_is_split_at_its_midline_without_averaging(fm: FileManager) -> N
     assert tags["STITCHED_BURSTS"] == "1_IW2,2_IW2"
     assert "BURST_ID" not in tags  # differs between the bursts
     assert tags["POLARIZATION"] == "VV"
+
+
+def test_blocks_do_not_change_the_mosaic(fm: FileManager, monkeypatch: pytest.MonkeyPatch) -> None:
+    rng = np.random.default_rng(0)
+    a, b, c = _product(1), _product(2), _product(3)
+    # A ragged edge and a hole in a, an overlap of a and b, and c apart from both,
+    # so that some blocks hold no burst at all.
+    coh_a = rng.uniform(0.2, 0.9, (90, 70)).astype(np.float32)
+    coh_a[np.tril_indices(90, -40, 70)] = np.nan
+    coh_a[40:45, 20:25] = np.nan
+    phase_a = np.where(np.isnan(coh_a), np.nan, rng.uniform(-3, 3, (90, 70)))
+    _write(fm, a, west=400_000.0, width=70, phase=phase_a, coherence=coh_a, height=90)
+    _write(
+        fm,
+        b,
+        west=400_500.0,
+        width=50,
+        phase=rng.uniform(-3, 3, (80, 50)),
+        coherence=rng.uniform(0.2, 0.9, (80, 50)),
+        height=80,
+        north=5_099_900.0,
+    )
+    _write(fm, c, west=401_200.0, width=30, phase=1.0, coherence=0.5, height=30, north=5_099_300.0)
+
+    def stitched(block: int) -> np.ndarray:
+        monkeypatch.setattr(stitch, "_BLOCK", block)
+        [result] = stitch_interferograms([a, b, c], fm, overwrite=True)
+        with rasterio_open(fm.get_product_path(result)) as ds:
+            return ds.read()
+
+    whole, blocked = stitched(1024), stitched(16)
+    np.testing.assert_array_equal(whole, blocked)
+    coherence = whole[1]
+    assert (coherence == 0.5).any()  # c is stitched
+    assert np.isnan(coherence[80:90, :30]).all()  # beyond a's ragged edge
 
 
 def test_edge_trim_follows_the_coherence_window(fm: FileManager) -> None:
@@ -253,7 +289,7 @@ def test_bursts_in_another_crs_are_refused(fm: FileManager) -> None:
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
     _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5, crs="EPSG:32631")
 
-    with pytest.raises(InconsistentInputsError, match="grid of the other bursts"):
+    with pytest.raises(InconsistentInputsError, match="target grid is EPSG:32632"):
         stitch_interferograms([a, b], fm)
 
 
