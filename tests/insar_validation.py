@@ -1,4 +1,4 @@
-"""Helpers and scene definitions for HyP3 coherence validation tests.
+"""Helpers and scene definitions for the HyP3 coherence and phase validation tests.
 
 See ``fixtures/REFERENCE.md`` for the comparison design and requirements.
 """

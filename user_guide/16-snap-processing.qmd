@@ -98,7 +98,7 @@ the settings. `CoherenceConfig` returns its graph the same way, with
 
 ### For your SNAP version
 
-The coherence graph differs slightly between SNAP 13 and 14.
+The coherence and interferogram graphs differ slightly between SNAP 13 and 14.
 Without a version, s1bursts builds the graph for SNAP 13. Pass the version of
 your installation to see the exact graph that processing runs:
 
@@ -147,7 +147,9 @@ into one composite.
 SNAP versions give slightly different results for the same burst, so a time
 series that switches version contains an artificial step. Between SNAP 13 and
 14, backscatter differs by a median of about 0.05 dB and coherence by about
-0.004 on average.
+0.004 on average. SNAP 14.0.0 to 14.0.2 also process every graph with the orbit
+annotated in the SLC instead of the precise orbit, which offsets the phase of an
+interferogram by a nearly constant amount.
 :::
 
 SNAP 14 also adds two coherence options, exposed as
@@ -162,7 +164,7 @@ then applies its own default, which corrects the bias.
 s1bursts products are checked against products of the same bursts from
 independent processors: backscatter against
 [OPERA RTC-S1](https://hyp3-docs.asf.alaska.edu/guides/opera_rtc_product_guide/)
-from NASA/JPL, and coherence against
+from NASA/JPL, and coherence and interferometric phase against
 [ASF HyP3](https://hyp3-docs.asf.alaska.edu/guides/burst_insar_product_guide)
 burst InSAR products. Both use the same Copernicus DEM, so the comparison tests
 the processing itself. The comparisons are tests in the repository,
@@ -170,4 +172,5 @@ the processing itself. The comparisons are tests in the repository,
 and
 [`test_insar_validation.py`](https://github.com/lqgentner/s1bursts/blob/main/tests/test_insar_validation.py).
 [`REFERENCE.md`](https://github.com/lqgentner/s1bursts/blob/main/tests/fixtures/REFERENCE.md)
-describes the reference products and what each test checks.
+describes the reference products, why each comparison is made the way it is,
+and what the measured differences mean.

@@ -117,6 +117,16 @@ def _resolve_gpt_path(bin_dir: Path | None, snap_settings: SNAPSettings) -> Path
 
 # Tested versions, as (major, minor). The CI matrix and README badge must agree;
 # tests/test_supported_snap_versions.py enforces that.
+#
+# SNAP 13 and 14 differ, measured on one burst with a shared SLC and DEM cache:
+# gamma-0 by 1.1 % at the median (0.05 dB, unbiased) and 9.5 % at p99, and
+# coherence 0.004 lower under 14. Terrain-Correction is the changed operator:
+# SNAP 14 adds a bistatic residual correction to range-Doppler geolocation, a
+# sub-pixel azimuth shift (at most 0.05 px) growing with range; coherence also
+# has `correctCoherenceBias`. Ruled out: the DEM readers (AddElevation is
+# bit-identical), the resampling kernels and SNAP-4160's calibration floor.
+# These were measured with the annotated orbit under SNAP 14 (see
+# `_apply_orbit_file` in snap_graph.py); how much of them it explains is open.
 SUPPORTED_SNAP_VERSIONS: Final[tuple[tuple[int, int], ...]] = ((13, 0), (14, 0))
 
 
@@ -199,8 +209,10 @@ def snap_dem_module_version(gpt_path: Path) -> tuple[int, ...] | None:
     SNAP versions its modules separately from the installation: a module update
     leaves ``VERSION.txt`` unchanged. Reads the version the module's jar declares,
     in the installation and in the user's SNAP directory, where updates land when
-    the installation is not writable, and returns the newer. Not cached: the module
-    is updated independently of SNAP, possibly while a process is running.
+    the installation is not writable, and returns the newer. The jar is read
+    rather than NetBeans' ``update_tracking`` record, which the conda package
+    lacks. Not cached: the module is updated independently of SNAP, possibly
+    while a process is running.
 
     Parameters
     ----------
@@ -395,6 +407,11 @@ def _normalize_nodata(dataset: rasterio.io.DatasetWriter, nodata: float) -> int:
     zero in every band preserves valid zero crossings in complex products. This
     normalization is only safe after the graph's no-data band maths has run.
     """
+    # Terrain-Correction fills a tile whose DEM is all no-data in a copy of the
+    # buffer it never writes back (getRawSamples without setRawSamples). The copy
+    # exists only for tiles the image edge clips, so only edge tiles over a DEM
+    # void (or the sea, under the built-in DEM too) keep zeros; SNAP 13 and 14
+    # alike. Drop this once SNAP writes the fill back.
     replaced = 0
     for _, window in dataset.block_windows(1):
         data = dataset.read(window=window)

@@ -519,10 +519,10 @@ class TestSnapProcessing:
     ) -> None:
         """End-to-end GPT test for the interferometric graph: two SLC zips -> IFG.
 
-        The phase has no independent reference to be validated against the way
-        RTC and coherence are, so what is asserted of it is that the graph runs
-        and that its product is shaped like a geocoded complex interferogram.
-        The coherence band has one: the coherence product of the same pair.
+        The phase is validated against HyP3 by `pytest -m validation`, so what is
+        asserted of it here is that the graph runs and that its product is shaped
+        like a geocoded complex interferogram. The coherence band is compared with
+        the coherence product of the same pair.
         """
         # A larger budget than the RTC tests above, and fewer threads: the peak
         # is InterferogramOp's topographic-phase step, which triangulates the
@@ -832,7 +832,9 @@ class TestExternalDEMSampling:
 
         That is why `prepare_dem_for_snap` converts heights itself and why
         `external_dem_apply_egm` defaults to False: SNAP's own conversion is
-        right only for an EGM96 DEM, and the Copernicus DEM is EGM2008.
+        right only for an EGM96 DEM, and the Copernicus DEM is EGM2008. The
+        built-in Copernicus path is not probed, since that would need the tiles;
+        it calls the same `EarthGravitationalModel96`.
         """
         transformer = _get_transformer(
             pyproj.CRS("EPSG:4326+5773"),

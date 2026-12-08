@@ -413,7 +413,8 @@ def _build_footprint(root: etree._Element) -> str:
 
     Coordinate text is copied verbatim from the annotation. That matches the
     products CDSE serves, which carry the annotation's scientific notation
-    (``7.628802608148144e+00``) without losing precision.
+    (``7.628802608148144e+00``) without losing precision, where the reference
+    script's XPath ``number()`` drops a digit.
     """
     pts = root.findall("geolocationGrid/geolocationGridPointList/geolocationGridPoint")
     top_row: list[tuple[str, str, float]] = [

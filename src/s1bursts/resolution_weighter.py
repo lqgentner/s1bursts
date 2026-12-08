@@ -1080,7 +1080,7 @@ class ResolutionWeighter:
         if not result:
             msg = f"no input observation has a valid pixel in cell {geobox.mgrs_code}"
             raise EmptyCompositeError(msg)
-        # Sorted, as before the existing directions were checked first.
+        # Sorted by direction, whatever order they were built in.
         return dict(sorted(result.items()))
 
     def _source_tags_by_pass(

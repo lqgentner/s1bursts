@@ -5,7 +5,8 @@ Deselected by default; run with::
     uv sync --group validation
     uv run pytest -m validation
 
-See ``fixtures/REFERENCE.md`` for reference details and run requirements.
+See ``fixtures/REFERENCE.md`` for the comparison design and ``AGENTS.md`` for
+how to run it.
 """
 
 from __future__ import annotations

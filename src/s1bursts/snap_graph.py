@@ -112,6 +112,15 @@ def _emit_xml(graph: Element, *, pretty: bool = True) -> str:
 # ---------------------------------------------------------------------------
 
 
+# Under SNAP 14.0.0 to 14.0.2 the operators after this node never see the
+# precise orbit: Apply-Orbit-File applies it in doExecute() (microwave-toolbox
+# 856274776), and GPF initializes every node of a graph before executing any,
+# so Back-Geocoding, Interferogram and Terrain-Correction read the annotated
+# orbit. Their orbit metadata names the orbit file `-`. A standalone
+# Apply-Orbit-File run is unaffected. Fixed upstream on master (6751fc23b), not
+# on 14.x; left to upstream. On the validation pairs it moves the interferogram
+# phase by a near-constant 1.78 rad (Aletsch) and 0.09 rad (Mojave); with the
+# orbit applied in a separate run, SNAP 14 matches SNAP 13 within 0.001 rad.
 def _apply_orbit_file(graph: Element, node_id: str, source: str) -> str:
     node = _new_node(graph, node_id, "Apply-Orbit-File", [source])
     p = _new_params(node)
@@ -306,7 +315,11 @@ def _interferogram(
     _add_param(p, "srpNumberPoints", 501)
     _add_param(p, "orbitDegree", 3)
     # The operator's own coherence is the estimate `Coherence` makes with its
-    # bias correction and phase-ramp removal off, which this operator lacks.
+    # bias correction and phase-ramp removal off, which this operator lacks:
+    # bit-identical under SNAP 14.0.0 on burst 30346 at the default window, in
+    # radar geometry. SNAP 14's cohWinSizeMeters, subtractSeamSteps and
+    # gslcModeAutoDetected are not written: their defaults leave the operator
+    # unchanged, and SNAP 13 would reject them.
     _add_param(p, "includeCoherence", value=True)
     _add_param(p, "cohWinAz", win_az)
     _add_param(p, "cohWinRg", win_rg)
@@ -471,10 +484,13 @@ def xml_to_mermaid(graph_xml: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-# SNAP 13 detects no-data by equality, so NaN reaches interpolation instead.
-# This finite marker works across supported versions, exceeds the maximum
-# interferogram magnitude (2**31), and survives SNAP's float32-to-double
-# comparison exactly. `_finalize_product` converts it to the product's no-data.
+# Terrain-Correction recognizes no-data by `v == noDataValue`, which never holds
+# for NaN, so under SNAP 13 a NaN marker poisoned every pixel whose kernel
+# touched it (SNAP 14 also tests isNaN). Against this finite marker, bilinear
+# returns its upper-left sample and nearest never blends. It must lie outside
+# every band's range, including the signed interferogram parts (below 2**31),
+# and be exact in float32, because SNAP compares the float32 sample widened to
+# double: -1e12 and -1e30 are not. `_finalize_product` converts it to NaN.
 NODATA_SENTINEL: Final = -1099511627776.0  # -2**40
 
 _SENTINEL_EXPR = repr(NODATA_SENTINEL)
@@ -717,6 +733,9 @@ def build_backscatter_graph(cfg: BackscatterConfig) -> str:
             additional_overlap=rtc.additional_overlap,
             oversampling=rtc.dem_oversampling,
         )
+    # After Terrain-Flattening, which divides by the simulated area without
+    # testing for no-data and so would rescale an earlier marker; SNAP 13's
+    # Terrain-Flattening also writes zeros of its own in layover.
     if cfg.replace_zeros_with_nan:
         src = _band_maths(
             g,

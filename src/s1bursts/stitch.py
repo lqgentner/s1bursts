@@ -207,7 +207,8 @@ def _stitch_one(
 
 
 # Rows and columns of the stitched raster mosaicked at a time, which bounds
-# the memory a stitch takes however many bursts it joins.
+# the memory a stitch takes however many bursts it joins. GDAL's block cache
+# (GDAL_CACHEMAX, 5 % of RAM by default) then holds the largest share.
 _BLOCK = 1024
 
 

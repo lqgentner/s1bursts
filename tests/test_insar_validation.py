@@ -1,6 +1,7 @@
 """Validate SNAP coherence and interferometric phase against ASF HyP3 burst InSAR.
 
-See ``fixtures/REFERENCE.md`` for reference details and run requirements.
+See ``fixtures/REFERENCE.md`` for the comparison design and ``AGENTS.md`` for
+how to run it.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
 # Contract bounds. Deliberately looser than the measured values: they state what
 # must be true of any correct build, not what this particular SNAP produced.
 # They are loose in a second sense too, because the two products do not estimate
-# coherence the same way -- see `tests/insar_validation` for what differs.
+# coherence the same way -- see fixtures/REFERENCE.md for what differs.
 MIN_RANK_CORRELATION = 0.60
 MAX_QUANTILE_OFFSET = 0.45
 MAX_ABS_MEDIAN_OFFSET = 0.30

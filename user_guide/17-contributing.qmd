@@ -9,7 +9,7 @@ Contributions are welcome as issues and pull requests on
 [GitHub](https://github.com/lqgentner/s1bursts). This page covers setting up a
 development environment and building this documentation.
 [`AGENTS.md`](https://github.com/lqgentner/s1bursts/blob/main/AGENTS.md)
-holds the full development guidelines and the reasoning behind the design.
+holds the development guidelines and says where the code explains the design.
 
 ## Set up and test
 

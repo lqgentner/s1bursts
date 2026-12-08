@@ -42,8 +42,13 @@ type LoadedBand = tuple[ComposableProduct, NDArray[np.float32]]
 type Bounds = tuple[float, float, float, float]
 
 # How far beyond the cell a burst's data edge is looked for, in metres. The
-# overlap rule is exact for overlaps up to twice as wide; the widest measured
-# across the Alps is 4.8 km.
+# overlap rule is exact for overlaps up to twice as wide: at least one burst
+# then has its edge within the margin. The widest measured on 80 random Alpine
+# cells in 2023 is 4.84 km (IW2/IW3, terrain-displaced); azimuth overlaps are
+# about 1.8 km. Where two bursts are both capped the tie-break decides and a
+# warning is logged, and a NaN gap crossing the border of the read counts as an
+# edge, both only in wider overlaps. A 10 km cell reads about 2.6 times its
+# area, plus an int16 depth per burst.
 EDGE_SEARCH_MARGIN_M = 3000.0
 
 # Ground size of one slant-range sample (2.33 m) at the far edge of IW1, the
@@ -113,6 +118,9 @@ def auto_edge_trim_px(tags: Mapping[str, str], *, coherence: bool, grid_spacing:
     line. Both take the worst case, since how much of the edge block is
     valid differs from burst to burst and is not recorded. A multilooked pair
     product, coherence or interferogram, has both, and loses the wider.
+    Over-trimming only drops pixels no other burst of the orbit and date
+    covers, at the outer edges of a data take; under-trimming leaves a stripe
+    1-7 dB too dark.
 
     Raises
     ------
@@ -120,6 +128,18 @@ def auto_edge_trim_px(tags: Mapping[str, str], *, coherence: bool, grid_spacing:
         If ``coherence`` is true and ``tags`` do not record the estimation
         window, naming the missing tag.
     """
+    # The darkening is upstream of Terrain-Correction, in microwave-toolbox 13.0.0
+    # and 14.0.0 alike: MultilookOp.getMeanValue divides the block straddling the
+    # valid samples by the full look count, the SLC's first and last valid lines
+    # are 2.6-3.7 dB dark, and Coherence runs before TOPSAR-Deburst. Bilinear TC
+    # moves the dark block about one radar pixel outward. The outermost pixel is
+    # -2.4 to -8.8 dB at the defaults. Measured on one 2023 descending Alpine
+    # acquisition (bursts 140418-140421, SNAP 14), pixels biased beyond 0.5 dB or
+    # 0.05 coherence against an overlapping burst, with this rule's width in
+    # brackets: RTC (5, 1) at 10 m 4 (4), (2, 1) 2 (3), none 2 (3), (10, 2) 7 (8),
+    # (5, 1) at 20 m 3 (2, borderline at -0.55 dB) and at 30 m 1 (2); coherence
+    # (35, 7) 6 (7), (10, 2) 3 (3), (25, 5) 2-5 (5). Not measured: SNAP 13,
+    # ascending passes, GTC, edges at the sea or a DEM void.
     # A product made without multilooking records no looks.
     looks_rg = int(tags.get("MULTILOOK_RANGE", "1"))
     looks_az = int(tags.get("MULTILOOK_AZIMUTH", "1"))
@@ -154,7 +174,10 @@ def edge_depth(finite: NDArray[np.bool_], margin: int) -> NDArray[np.integer[Any
 
     ``finite`` covers the cell and ``margin`` pixels around it. The edges
     are the first and last finite pixel of a row or column, so holes
-    inside the footprint are not edges. The depth is the shortest of the
+    inside the footprint are not edges: their borders change gradually towards
+    shadow and layover rather than fading. The footprint is the product's own
+    finite pixels, not the ESA burst polygon, which ignores the kilometre-scale
+    terrain displacement of range edges. The depth is the shortest of the
     four distances, 1 at the outermost pixel, capped at ``margin + 1``: a
     run reaching the border of the read is at least that deep, and its
     edge lies outside the read. Meaningless at non-finite pixels.

@@ -533,6 +533,8 @@ def coh_lrw_metadata(
         Tags, band description and unit for the composite.
     """
     tags = {
+        # This package's own term: coherence composites fall between CEOS-ARD
+        # [InSAR] 3.8 and Composite Backscatter, and neither names them.
         **_tile(product, family="Composite Coherence", acquisitions=acquisitions),
         "MEASUREMENT_TYPE": "Coherence",
         "TEMPORAL_BASELINE_DAYS": str(product.baseline_days),
