@@ -6,15 +6,17 @@ freeze: true
 
 # Interferogram of the 2018 Etna eruption
 
-This tutorial makes an interferogram of Mount Etna across its eruption of
-December 24, 2018. Magma rising below the summit pushed the flanks of the
-volcano apart, and two days later an earthquake of magnitude 4.9 ruptured a
-fault on the south-eastern flank (Bonforte et al., 2019)[^bonforte]. Sentinel-1
-imaged the volcano two days before the eruption and four days after it, so the
+This tutorial creates an interferogram of Mount Etna across its eruption of
+December 24, 2018 (Bonforte et al., 2019)[^bonforte]. Sentinel-1 imaged
+the volcano two days before the eruption and four days after it, so the
 phase difference between the two acquisitions records how far the ground moved.
 
-Interferograms are experimental in s1bursts. The phase is wrapped, and it has
-not yet been validated against another processor.
+::: {.callout-note}
+- Interferograms are experimental in s1bursts.
+- The phase is wrapped. s1bursts doesn't unwrap it.
+- The phase might step slightly between neighboring bursts, because each
+  burst is processed on its own.
+:::
 
 ```{python}
 #| include: false
@@ -53,23 +55,21 @@ pairs = bursts.find_pairs(baseline=6)
 pairs.df[["burst_id", "sub_swath", "date_1", "date_2"]]
 ```
 
-The volcano lies where two sub-swaths meet, so the pair consists of six bursts.
+The volcano spans two sub-swaths, so each date consists of six bursts.
 
 ## Process the interferograms
 
-`create_interferograms()` coregisters the two acquisitions of each burst,
+`create_interferograms()` coregisters the two acquisitions of each pair,
 multiplies one with the complex conjugate of the other, and removes the phase
 that the viewing geometry and the topography cause. The phase of ground
-movement, of the atmosphere and of noise remains.
-
-Averaging 8 by 2 samples before geocoding reduces the noise. The samples are
-averaged as complex numbers, which a phase that wraps at ±π requires:
+movement, the atmosphere and noise remains. Multilooking (averaging) 10 by 2
+samples before geocoding reduces the noise.
 
 ```{python}
 #| output: false
 catalog.download(pairs).raise_on_failure()
 processor = BurstProcessor(fm)
-config = InterferogramConfig(multilook=(8, 2), grid_spacing=30)
+config = InterferogramConfig(multilook=(10, 2), grid_spacing=20)
 interferograms = processor.create_interferograms(
     pairs, crs="auto", config=config,
 ).raise_on_failure().products
@@ -83,8 +83,7 @@ and its coherence.
 `stitch_interferograms()` joins the six bursts into one raster. It removes the
 degraded edge of each burst and cuts every overlap along its midline, as the
 [composites](compositing.qmd) do. Unlike a composite, the raster keeps the grid
-of the bursts and isn't averaged with other dates, because the fringes of one
-pair must stay contiguous and the phases of different pairs cannot be averaged.
+of the bursts and isn't averaged with other dates.
 
 ```{python}
 (stitched,) = stitch_interferograms(interferograms, fm)
@@ -120,7 +119,7 @@ panels = [
 for ax, (values, cmap, (vmin, vmax), label) in zip(axes, panels):
     image = ax.imshow(values, extent=extent, cmap=cmap, vmin=vmin, vmax=vmax,
                       interpolation="nearest")
-    ax.plot(summit_x / 1000, summit_y / 1000, "^", color="tab:green", markeredgecolor="white")
+    ax.plot(summit_x / 1000, summit_y / 1000, "^", color="lightgreen")
     ax.set(xlabel="Easting (km)")
     fig.colorbar(image, ax=ax, location="bottom", shrink=0.8, label=label)
 axes[0].set_ylabel("Northing (km)")
@@ -140,26 +139,10 @@ follow each other on either flank, so the flanks moved by tens of centimeters
 within the six days. The phase changes in opposite directions on the two
 flanks: they moved apart, one towards the satellite and one away from it.
 
-The second, smaller pattern on the south-eastern flank belongs to the
-earthquake of December 26. Its fringes end abruptly along a line that runs
-north-west to south-east, the trace of the ruptured fault.
-
-At the summit itself the phase is missing. Coherence is low there, because
-snow, ash and fresh lava changed the surface between the two dates, and the
-figure hides the phase below a coherence of 0.3. The recent lava flows on the
-flanks, without vegetation, are the most coherent ground.
-
-The result has limits:
-
-- The phase is wrapped. Converting it to displacement needs phase unwrapping,
-  which s1bursts doesn't do.
-- The broad, weak patterns far from the volcano are mostly the atmosphere,
-  whose water vapor delays the signal differently on the two dates.
-- The phase steps slightly where two bursts of a sub-swath join, by 0.4 to
-  0.5 rad in this pair, about 2 mm. Neighboring bursts view their overlap from
-  slightly different directions, so movement along the flight track and small
-  errors of the coregistration appear with a different phase in each. s1bursts
-  doesn't correct this step.
+At the summit itself the phase is missing. Coherence is low there, likely
+because snow, ash and fresh lava changed the surface between the two dates.
+The recent lava flows on the flanks, without vegetation, are the most coherent
+ground.
 
 [^bonforte]: Bonforte, A., Guglielmino, F., & Puglisi, G. (2019). Large dyke
     intrusion and small eruption: The December 24, 2018 Mt. Etna eruption
