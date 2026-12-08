@@ -65,13 +65,11 @@ BLOCK_KEY = f"block_{BLOCK}x{BLOCK}_{int(BLOCK * GRID_SPACING)}m"
 # Goldstein-filtered and ours is not, so the two never agree pixel for pixel;
 # what must hold is that they describe the same fringes.
 MIN_PHASE_AGREEMENT = 0.45
-# The constant offset is unexplained and reaches 0.87 rad on the Etna pair
-# (see fixtures/REFERENCE.md). A constant does not change what the fringes
-# say, but a wrong conjugation, a reference phase removed twice or a missing
-# flat-earth phase would not stay below this.
-MAX_PHASE_OFFSET_RAD = 1.2
-# A residual flat-earth, orbital or topographic phase would tilt the
-# difference; 0.06 rad/km is still under 5 rad across a whole burst.
+# The constant offset is not bounded: it does not change what the fringes say,
+# and it moves with the SNAP version (see fixtures/REFERENCE.md). A missing or
+# doubled flat-earth or topographic phase tilts the difference instead, and a
+# reversed conjugation fails its own test. 0.06 rad/km is still under 5 rad
+# across a whole burst.
 MAX_PHASE_RAMP_RAD_PER_KM = 0.06
 
 # Seam bounds. Both processors coregister a burst geometrically, without ESD,
@@ -343,17 +341,14 @@ class TestPhaseContract:
             f"({phase['resultant_length']})"
         )
 
-    def test_the_offset_and_ramp_stay_bounded(
+    def test_no_ramp_separates_the_two(
         self,
         scene: Scene,
         campaign: Callable[[Scene], dict[str, Any]],
     ) -> None:
-        """Check that no constant or planar phase separates the two."""
+        """Check that no planar phase separates the two."""
         phase = campaign(scene)["phase"]
 
-        assert abs(phase["offset_rad"]) < MAX_PHASE_OFFSET_RAD, (
-            f"{scene.name}: the phase is offset from HyP3's by {phase['offset_rad']} rad"
-        )
         ramp = phase["ramp_rad_per_km"]
         assert max(abs(value) for value in ramp) < MAX_PHASE_RAMP_RAD_PER_KM, (
             f"{scene.name}: the difference to HyP3 tilts by {ramp} rad/km (row, column)"

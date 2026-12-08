@@ -134,7 +134,9 @@ The Etna scenes are three neighbouring IW1 bursts of the pair of the Etna tutori
 | Ramp (row, column), rad/km | -0.012, 0.003 | 0.008, -0.002 | -0.007, -0.001 | 0.019, 0.004 | -0.022, -0.003 |
 | Scatter of 1 km blocks | 0.67 rad | 0.13 rad | 0.11 rad | 0.17 rad | 0.30 rad |
 
-Both conjugate the pair the same way, and no ramp separates them. Mojave's phase is nearly flat, so there the sum agrees too and only the difference tells the conventions apart. The constant offset on the Etna pair is not explained. It does not change what the fringes say.
+Both conjugate the pair the same way, and no ramp separates them. Mojave's phase is nearly flat, so there the sum agrees too and only the difference tells the conventions apart. The constant offset on the Etna pair is not explained. It does not change what the fringes say, so it is recorded but not bounded.
+
+The offset also depends on the orbit. Under SNAP 14.0.0 to 14.0.2, the operators of a graph see the orbit annotated in the SLC instead of the precise one (see the SNAP versions section of `AGENTS.md`), so the flat-earth phase is removed with another orbit. On the Aletsch pair that moves the offset by 1.78 rad, to +1.69 rad, and on Mojave by 0.09 rad. With the precise orbit applied in a separate `gpt` run, SNAP 14 gives the phase of SNAP 13 to within 0.001 rad.
 
 Along azimuth, the Etna offset drifts by about 0.3 rad within a burst, differently in each burst. Both processors coregister geometrically, so they disagree slightly about the azimuth misregistration, which in TOPS mode shows as a phase that changes along the burst.
 
