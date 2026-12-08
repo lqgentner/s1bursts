@@ -27,6 +27,7 @@ import rasterio
 from rasterio.errors import RasterioError
 
 from s1bursts import product_tags
+from s1bursts.burst import Burst
 from s1bursts.config import get_settings, warn_if_tmpdir_unusable
 from s1bursts.errors import (
     BurstError,
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
 
     from upath import UPath
 
-    from s1bursts.burst import Burst, BurstPair
+    from s1bursts.burst import BurstPair
     from s1bursts.config import SNAPSettings
     from s1bursts.filemanager import FileManager
     from s1bursts.product_tags import RasterMetadata
@@ -871,13 +872,13 @@ class SNAPClient:
                 rtc = RTCProduct.from_burst(burst, crs=crs)
             except NoUTMZoneError as err:
                 return _item_failure(burst, err)
-            return self._create_backscatter(burst, rtc, config, overwrite=overwrite)
+            return self._create(burst, rtc, config, overwrite=overwrite)
         if isinstance(config, GTCConfig):
             try:
                 gtc = GTCProduct.from_burst(burst, crs=crs)
             except NoUTMZoneError as err:
                 return _item_failure(burst, err)
-            return self._create_backscatter(burst, gtc, config, overwrite=overwrite)
+            return self._create(burst, gtc, config, overwrite=overwrite)
         msg = f"`config` must be an RTCConfig or a GTCConfig, received '{type(config).__name__}'."
         raise TypeError(msg)
 
@@ -900,45 +901,60 @@ class SNAPClient:
             snap_version=self.config.resolved_snap_version,
         )
 
-    def _create_backscatter[P: RTCProduct | GTCProduct](
+    def _create[P: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct](
         self,
-        burst: Burst,
+        source: Burst | BurstPair,
         product: P,
-        config: RTCConfig | GTCConfig,
+        config: RTCConfig | GTCConfig | CoherenceConfig | InterferogramConfig,
         *,
         overwrite: bool,
     ) -> OperationResult[P]:
-        """Run the backscatter graph of ``config`` for ``product``, unless it exists."""
-        label = product.product_type
+        """Run the graph of ``config`` for ``product``, unless it exists."""
         product_path = self.manager.get_product_path(product)
 
-        skipped = self._existing(burst, product, config, overwrite=overwrite)
+        skipped = self._existing(source, product, config, overwrite=overwrite)
         if skipped is not None:
             return skipped
 
-        logger.info("Creating %s product: '%s'", label, product_path.name)
+        logger.info("Creating %s product: '%s'", product.product_type, product_path.name)
+
+        # The graphs name their sources: one burst, or the primary and secondary of a pair.
+        bursts = (
+            {"source": source}
+            if isinstance(source, Burst)
+            else {"primary": source.primary, "secondary": source.secondary}
+        )
+        params = {
+            "swath": product.sub_swath,
+            "polarization": product.polarization,
+            "crs": get_epsg_string(product.crs),
+        }
+        if isinstance(product, CoherenceProduct | InterferogramProduct):
+            params["date1"] = product.date_primary.strftime("%d%b%Y")
+            params["date2"] = product.date_secondary.strftime("%d%b%Y")
 
         with tempfile.TemporaryDirectory(prefix="s1bursts-") as tmp:
             tmp_dir = Path(tmp)
             staging_file = tmp_dir / product_path.name
             graph_file = _write_graph(
                 tmp_dir,
-                "backscatter",
+                product.product_type.lower(),
                 config.to_xml(snap_version=self.config.resolved_snap_version),
             )
             with snap_worker_userdir(self.config.resolved_auxdata_path, tmp_dir) as snap_userdir:
                 try:
-                    source_file = self._stage_slc(burst, tmp_dir)
+                    source_files = {
+                        name: self._stage_slc(burst, tmp_dir) for name, burst in bursts.items()
+                    }
                     self._run_gpt(
                         graph=graph_file,
-                        source_files={"source": source_file},
-                        source_locations={"source": self.manager.get_slc_path(burst)},
-                        snap_userdir=snap_userdir,
-                        process_params={
-                            "swath": product.sub_swath,
-                            "polarization": product.polarization,
-                            "crs": get_epsg_string(product.crs),
+                        source_files=source_files,
+                        source_locations={
+                            name: self.manager.get_slc_path(burst)
+                            for name, burst in bursts.items()
                         },
+                        snap_userdir=snap_userdir,
+                        process_params=params,
                         target_file=staging_file,
                     )
                     self._finalize_product(
@@ -952,10 +968,10 @@ class SNAPClient:
                         normalize_nodata=config.replace_zeros_with_nan,
                     )
                 except _ITEM_ERRORS as e:
-                    return _item_failure(burst, e)
+                    return _item_failure(source, e)
 
         logger.info("Successfully created '%s'", product_path.name)
-        return OkResult(source=burst, result=product)
+        return OkResult(source=source, result=product)
 
     def create_coherence(
         self,
@@ -1024,61 +1040,7 @@ class SNAPClient:
             product = CoherenceProduct.from_burst_pair(pair, crs=crs)
         except NoUTMZoneError as err:
             return _item_failure(pair, err)
-        product_path = self.manager.get_product_path(product)
-
-        skipped = self._existing(pair, product, config, overwrite=overwrite)
-        if skipped is not None:
-            return skipped
-
-        logger.info("Creating coherence product: '%s'", product_path.name)
-
-        with tempfile.TemporaryDirectory(prefix="s1bursts-") as tmp:
-            tmp_dir = Path(tmp)
-            staging_file = tmp_dir / product_path.name
-            graph_file = _write_graph(
-                tmp_dir,
-                "coherence",
-                config.to_xml(snap_version=self.config.resolved_snap_version),
-            )
-            with snap_worker_userdir(self.config.resolved_auxdata_path, tmp_dir) as snap_userdir:
-                try:
-                    primary_file = self._stage_slc(pair.primary, tmp_dir)
-                    secondary_file = self._stage_slc(pair.secondary, tmp_dir)
-                    self._run_gpt(
-                        graph=graph_file,
-                        source_files={
-                            "primary": primary_file,
-                            "secondary": secondary_file,
-                        },
-                        source_locations={
-                            "primary": self.manager.get_slc_path(pair.primary),
-                            "secondary": self.manager.get_slc_path(pair.secondary),
-                        },
-                        snap_userdir=snap_userdir,
-                        process_params={
-                            "swath": product.sub_swath,
-                            "polarization": product.polarization,
-                            "date1": product.date_primary.strftime("%d%b%Y"),
-                            "date2": product.date_secondary.strftime("%d%b%Y"),
-                            "crs": get_epsg_string(product.crs),
-                        },
-                        target_file=staging_file,
-                    )
-                    self._finalize_product(
-                        staging_file,
-                        product_path,
-                        metadata=product_tags.burst_metadata(
-                            product,
-                            config,
-                            snap_version=self.config.resolved_snap_version,
-                        ),
-                        normalize_nodata=config.replace_zeros_with_nan,
-                    )
-                except _ITEM_ERRORS as e:
-                    return _item_failure(pair, e)
-
-        logger.info("Successfully created '%s'", product_path.name)
-        return OkResult(source=pair, result=product)
+        return self._create(pair, product, config, overwrite=overwrite)
 
     def create_interferogram(
         self,
@@ -1114,9 +1076,7 @@ class SNAPClient:
         Returns
         -------
         OperationResult
-            Result of the interferogram processing. A skipped product's result
-            records in ``unchecked`` and ``other_snap_version`` what its check
-            could not confirm; such a skip is also logged.
+            Result of the interferogram processing.
 
         Raises
         ------
@@ -1133,8 +1093,9 @@ class SNAPClient:
             caused by one or whose message or GPT output says so.
         ProductSettingsMismatchError
             If the product exists, ``overwrite`` is ``False``, and the product
-            records other settings than ``config``: grid spacing, DEM,
-            multilook, coherence window or the interferogram's phase removal.
+            records other settings than ``config`` or another SNAP version, or
+            does not record one of them. An undetermined SNAP version is not
+            compared.
         OSError or RasterioError
             If the product exists, ``overwrite`` is ``False``, and it cannot
             be read to check its settings.
@@ -1146,61 +1107,7 @@ class SNAPClient:
             product = InterferogramProduct.from_burst_pair(pair, crs=crs)
         except NoUTMZoneError as err:
             return _item_failure(pair, err)
-        product_path = self.manager.get_product_path(product)
-
-        skipped = self._existing(pair, product, config, overwrite=overwrite)
-        if skipped is not None:
-            return skipped
-
-        logger.info("Creating interferogram product: '%s'", product_path.name)
-
-        with tempfile.TemporaryDirectory(prefix="s1bursts-") as tmp:
-            tmp_dir = Path(tmp)
-            staging_file = tmp_dir / product_path.name
-            graph_file = _write_graph(
-                tmp_dir,
-                "interferogram",
-                config.to_xml(snap_version=self.config.resolved_snap_version),
-            )
-            with snap_worker_userdir(self.config.resolved_auxdata_path, tmp_dir) as snap_userdir:
-                try:
-                    primary_file = self._stage_slc(pair.primary, tmp_dir)
-                    secondary_file = self._stage_slc(pair.secondary, tmp_dir)
-                    self._run_gpt(
-                        graph=graph_file,
-                        source_files={
-                            "primary": primary_file,
-                            "secondary": secondary_file,
-                        },
-                        source_locations={
-                            "primary": self.manager.get_slc_path(pair.primary),
-                            "secondary": self.manager.get_slc_path(pair.secondary),
-                        },
-                        snap_userdir=snap_userdir,
-                        process_params={
-                            "swath": product.sub_swath,
-                            "polarization": product.polarization,
-                            "date1": product.date_primary.strftime("%d%b%Y"),
-                            "date2": product.date_secondary.strftime("%d%b%Y"),
-                            "crs": get_epsg_string(product.crs),
-                        },
-                        target_file=staging_file,
-                    )
-                    self._finalize_product(
-                        staging_file,
-                        product_path,
-                        metadata=product_tags.burst_metadata(
-                            product,
-                            config,
-                            snap_version=self.config.resolved_snap_version,
-                        ),
-                        normalize_nodata=config.replace_zeros_with_nan,
-                    )
-                except _ITEM_ERRORS as e:
-                    return _item_failure(pair, e)
-
-        logger.info("Successfully created '%s'", product_path.name)
-        return OkResult(source=pair, result=product)
+        return self._create(pair, product, config, overwrite=overwrite)
 
 
 def _populate_worker_userdir(worker_userdir: Path, shared_cache: Path) -> None:

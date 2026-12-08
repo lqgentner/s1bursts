@@ -333,23 +333,16 @@ class BurstProcessor:
             every remaining item alike: an ``OSError`` saying so, or an error
             caused by one or whose message or GPT output says so.
         ProductSettingsMismatchError
-            If a product exists with other settings than ``config`` and
-            ``overwrite`` is ``False``. Every product existing when the call
-            starts is checked before any item is processed, so for those it is
-            raised before any GPT run; a product written by another process
-            meanwhile is checked when its item is reached.
+            If a product exists with other settings than ``config`` or from
+            another SNAP version, or without recording all of them, and
+            ``overwrite`` is ``False``. An undetermined SNAP version is not
+            compared. Every product existing when the call starts is checked before any
+            item is processed, so for those it is raised before any GPT run; a
+            product written by another process meanwhile is checked when its
+            item is reached.
         OSError or RasterioError
             If a product exists, ``overwrite`` is ``False``, and it cannot be
             read to check its settings; checked up front in the same way.
-
-        Warns
-        -----
-        UserWarning
-            Once per call, counting the existing products skipped without
-            checking their settings: written before s1bursts 0.3.0, or made
-            with an external DEM without ``dem_name``. Once more if another
-            SNAP version made some of them. The summary counts both, and each
-            skipped result records why.
         """
         cfg = config or InterferogramConfig()
         if not isinstance(cfg, InterferogramConfig):
