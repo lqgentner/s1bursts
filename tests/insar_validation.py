@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date as _date
 from datetime import timedelta
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -138,6 +139,40 @@ PATTERNED_SCENES = tuple(scene for scene in SCENES if scene.reference_has_patter
 
 SATURATED_SCENES = tuple(scene for scene in SCENES if not scene.reference_has_pattern)
 """Scenes whose reference reports the whole burst as coherent."""
+
+
+def _etna(burst_id: int) -> Scene:
+    return Scene(
+        name=f"etna-iw1-{burst_id:06d}",
+        burst_id=burst_id,
+        sub_swath="IW1",
+        crs="EPSG:32633",
+        track=44,
+        reference_date="2018-12-22",
+        secondary_date="2018-12-28",
+        polarization="VV",
+        reference_has_pattern=True,
+        description=(
+            "Etna across its eruption of 24 December 2018: fringes of the dyke "
+            "intrusion on coherent lava flows, the pair of the Etna tutorial"
+        ),
+    )
+
+
+SEAM_SCENES: tuple[Scene, ...] = (_etna(92582), _etna(92583), _etna(92584))
+"""Neighbouring bursts of one sub-swath, compared for phase only."""
+
+SEAMS: tuple[tuple[Scene, Scene], ...] = tuple(pairwise(SEAM_SCENES))
+"""Pairs of bursts whose azimuth overlap is compared in both processors."""
+
+PHASE_SCENES = SCENES + SEAM_SCENES
+"""Scenes whose wrapped phase is compared with HyP3's."""
+
+# HyP3's estimator saturates and its phase is filtered, so the phase is
+# compared only where this package's own coherence says the phase means
+# something. 0.5 at the 25 x 5 window leaves a phase standard deviation of a few
+# tenths of a radian after 5 x 1 looks.
+PHASE_MIN_COHERENCE = 0.5
 
 
 def _erode(mask: np.ndarray, iterations: int) -> np.ndarray:
@@ -410,3 +445,141 @@ def alignment_scan(
         "subpixel_shift_m": [round(value * GRID_SPACING, 2) for value in subpixel],
         "correlation": surface,
     }
+
+
+def wrapped_difference(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Return ``a - b`` wrapped into ``(-pi, pi]``."""
+    return np.angle(np.exp(1j * (a - b)))
+
+
+def _circular(difference: np.ndarray) -> tuple[float, float]:
+    """Circular mean and mean resultant length of angles."""
+    mean = np.mean(np.exp(1j * difference))
+    return float(np.angle(mean)), float(np.abs(mean))
+
+
+def phase_valid_mask(
+    ours: np.ndarray,
+    theirs: np.ndarray,
+    coherence: np.ndarray,
+    erosion_px: int = EDGE_EROSION_PX,
+) -> np.ndarray:
+    """Find pixels where both products carry a phase worth comparing.
+
+    HyP3 writes 0 where it has no data, which a valid phase is with
+    probability zero, so an exact 0 counts as missing.
+
+    Parameters
+    ----------
+    ours, theirs : numpy.ndarray
+        Co-registered wrapped phase arrays on the same grid.
+    coherence : numpy.ndarray
+        This package's coherence on that grid.
+    erosion_px : int, default 5
+        Pixels to drop at the boundary of the shared valid area.
+
+    Returns
+    -------
+    numpy.ndarray
+        Boolean mask of pixels the comparison may use.
+    """
+    inside = np.isfinite(ours) & np.isfinite(theirs) & (theirs != 0) & np.isfinite(coherence)
+    return _erode(inside, erosion_px) & (coherence > PHASE_MIN_COHERENCE)
+
+
+def phase_agreement(ours: np.ndarray, theirs: np.ndarray, valid: np.ndarray) -> dict[str, Any]:
+    """Summarize the agreement between two wrapped phase fields.
+
+    Parameters
+    ----------
+    ours, theirs : numpy.ndarray
+        Co-registered wrapped phase arrays on the same grid, in radians.
+    valid : numpy.ndarray
+        Boolean mask of pixels to include.
+
+    Returns
+    -------
+    dict
+        Sample count; the circular mean of ours minus HyP3, which is the
+        constant offset between the two; the mean resultant length of that
+        difference, 1 when the two agree up to the offset and 0 when they are
+        unrelated, and the circular standard deviation it implies; the same
+        length for ours plus HyP3, which is the larger one if the two
+        conjugate the pair the other way round; and, from the difference
+        averaged over `PHASE_BLOCK` blocks, the plane through it in radians
+        per kilometre along rows and columns, which a residual flat-earth,
+        orbital or coregistration phase would tilt, and the scatter of the
+        blocks about that plane.
+    """
+    n = int(valid.sum())
+    if n < 100:
+        return {"n": n, "insufficient_samples": True}
+    difference = wrapped_difference(ours, theirs)
+    offset, resultant = _circular(difference[valid])
+    _, conjugate = _circular((ours + theirs)[valid])
+    return {
+        "n": n,
+        "offset_rad": round(offset, 4),
+        "resultant_length": round(resultant, 4),
+        "circular_std_rad": round(float(np.sqrt(-2 * np.log(resultant))), 4),
+        "conjugate_resultant_length": round(conjugate, 4),
+        **_block_plane(difference, valid, offset),
+    }
+
+
+# Blocks over which the phase difference is averaged before a plane is fitted
+# through it: 1 km. A gradient taken between neighbouring pixels is biased by
+# the fringes wherever the two products differ by a fraction of a pixel or
+# HyP3's filter bends a dense fringe, which a block average is not.
+PHASE_BLOCK = 50
+
+# Least valid pixels a block needs to count in the plane fit.
+PHASE_BLOCK_MIN_PX = 200
+
+
+def _block_plane(difference: np.ndarray, valid: np.ndarray, offset: float) -> dict[str, Any]:
+    """Fit a plane through the block means of a phase difference."""
+    k = PHASE_BLOCK
+    rows, cols = (difference.shape[0] // k) * k, (difference.shape[1] // k) * k
+    # Centred on the overall offset, so the block means do not wrap.
+    phasor = np.where(valid, np.exp(1j * (difference - offset)), 0)[:rows, :cols]
+    sums = phasor.reshape(rows // k, k, cols // k, k).sum(axis=(1, 3))
+    counts = valid[:rows, :cols].reshape(rows // k, k, cols // k, k).sum(axis=(1, 3))
+    keep = counts >= PHASE_BLOCK_MIN_PX
+    if keep.sum() < 10:
+        return {"blocks": int(keep.sum())}
+    block_rows, block_cols = np.nonzero(keep)
+    angles = np.angle(sums[keep])
+    design = np.column_stack([block_rows, block_cols, np.ones(block_rows.size)])
+    coefficients, *_ = np.linalg.lstsq(design, angles, rcond=None)
+    residual = angles - design @ coefficients
+    block_km = k * GRID_SPACING / 1000
+    return {
+        "blocks": int(keep.sum()),
+        # Rows run south, so a positive row slope grows towards the south.
+        "ramp_rad_per_km": [round(float(c) / block_km, 4) for c in coefficients[:2]],
+        "block_scatter_rad": round(float(residual.std()), 4),
+    }
+
+
+def seam_step(first: np.ndarray, second: np.ndarray, valid: np.ndarray) -> dict[str, Any]:
+    """Measure the phase step between two bursts where they overlap.
+
+    Parameters
+    ----------
+    first, second : numpy.ndarray
+        Wrapped phase of two neighbouring bursts of one pair, on the same grid.
+    valid : numpy.ndarray
+        Boolean mask of the overlap pixels to include.
+
+    Returns
+    -------
+    dict
+        Sample count, the circular mean of ``first - second`` and the mean
+        resultant length of that difference.
+    """
+    n = int(valid.sum())
+    if n < 100:
+        return {"n": n, "insufficient_samples": True}
+    step, resultant = _circular(wrapped_difference(first, second)[valid])
+    return {"n": n, "step_rad": round(step, 4), "resultant_length": round(resultant, 4)}

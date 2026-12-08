@@ -38,9 +38,9 @@ below OPERA's, while the full scenes agree within 0.07 dB. OPERA clips negative
 noise-corrected samples to zero before averaging, while SNAP does not. This raises OPERA's result
 when the signal is close to the noise level. `opera_reference.json` records the offset for each scene and polarization as `p01_dB_offset`. Gamma-0 values near the noise floor should not be treated as interchangeable between the products.
 
-## ASF HyP3 burst InSAR coherence reference
+## ASF HyP3 burst InSAR reference
 
-OPERA has no coherence layer, so coherence is checked against ASF's HyP3 burst InSAR product. HyP3 uses the same bursts and Copernicus GLO-30 DEM, but processes them with ISCE2 topsApp instead of SNAP.
+OPERA has no coherence or phase layer, so both are checked against ASF's HyP3 burst InSAR product. HyP3 uses the same bursts and Copernicus GLO-30 DEM, but processes them with ISCE2 topsApp instead of SNAP.
 
 | | |
 | --- | --- |
@@ -48,7 +48,7 @@ OPERA has no coherence layer, so coherence is checked against ASF's HyP3 burst I
 | Producer | ASF, using the `hyp3-isce2` plugin and ISCE2 topsApp |
 | Guide | <https://hyp3-docs.asf.alaska.edu/guides/burst_insar_product_guide> |
 | Distribution | Ordered with `hyp3_sdk` (requires Earthdata credentials and HyP3 credits) |
-| Layer compared | `_corr.tif` against this package's `coherence` band |
+| Layers compared | `_corr.tif` against this package's `coherence` band, `_wrapped_phase.tif` against the angle of `ifg_real` and `ifg_imag` |
 | Versions | Recorded per scene in `insar_reference.json` from the product README |
 
 Citation:
@@ -95,24 +95,59 @@ The tests therefore check that:
 
 **Use co-polarized channels.** HyP3 only supports VV or HH, so the reference scenes use VV.
 
+**Treat an exact 0 in HyP3's phase as missing.** HyP3 writes 0 where it has no data.
+
 ### Known difference: HyP3 reads higher
 
 Measurements at 5 × 1 looks and 20 m spacing:
 
 | | Aletsch (mixed) | Mojave (arid) |
 | --- | --- | --- |
-| Median, this package | 0.191 | 0.808 |
-| Median, HyP3 | 0.343 | 0.992 |
-| Median offset | +0.186 | +0.177 |
-| HyP3 10th to 90th percentile | 0.246 to 0.881 | 0.944 to 0.998 |
-| This package, same percentiles | 0.065 to 0.590 | 0.584 to 0.905 |
-| Rank correlation, 60 m blocks | 0.713 | 0.502 (HyP3 is nearly uniform) |
-| Pearson correlation, 60 m blocks | 0.848 | 0.334 (HyP3 is nearly uniform) |
-| Ground offset (row, column) | -9.1 m, -12.3 m | Not measurable |
+| Median, this package | 0.193 | 0.806 |
+| Median, HyP3 | 0.344 | 0.992 |
+| Median offset | +0.186 | +0.179 |
+| HyP3 10th to 90th percentile | 0.246 to 0.882 | 0.944 to 0.998 |
+| This package, same percentiles | 0.065 to 0.590 | 0.580 to 0.905 |
+| Rank correlation, 60 m blocks | 0.717 | 0.509 (HyP3 is nearly uniform) |
+| Pearson correlation, 60 m blocks | 0.847 | 0.333 (HyP3 is nearly uniform) |
+| Ground offset (row, column) | -9.2 m, -12.0 m | Not measurable |
 
 HyP3 is about 0.18 higher at the median in both scenes. Its Mojave values are nearly all at 1, leaving too little variation for a useful ranking or alignment check.
 
 Coherence values and thresholds cannot be transferred directly between the two products. Their spatial ordering can be compared only when the HyP3 reference has enough variation.
+
+### Phase
+
+Each scene's interferogram is processed at 5 × 1 looks and 20 m, as HyP3's. HyP3 filters its wrapped phase with a Goldstein filter (dampening factor 0.5) and this package does not, so the two never agree pixel for pixel. The comparison therefore uses circular statistics of the difference, this package's phase minus HyP3's, on the pixels where this package's coherence exceeds 0.5:
+
+- **Offset:** the circular mean of the difference.
+- **Agreement:** its mean resultant length, 1 when the two differ only by the offset. The same length of the sum tells whether one processor conjugates the pair the other way round.
+- **Ramp:** a plane fitted through the difference averaged over 1 km blocks. A gradient between neighbouring pixels is biased wherever the fringes are dense, because a sub-pixel shift or HyP3's filter changes them there.
+
+The Etna scenes are three neighbouring IW1 bursts of the pair of the Etna tutorial, compared for phase only. They aren't held to the coherence claims.
+
+| | Aletsch | Mojave | Etna 092582 | Etna 092583 | Etna 092584 |
+| --- | --- | --- | --- | --- | --- |
+| Offset | -0.10 rad | -0.06 rad | -0.69 rad | -0.72 rad | -0.87 rad |
+| Agreement | 0.61 | 0.93 | 0.90 | 0.88 | 0.82 |
+| Agreement of the sum | 0.05 | 0.41 | 0.12 | 0.08 | 0.04 |
+| Ramp (row, column), rad/km | -0.012, 0.003 | 0.008, -0.002 | -0.007, -0.001 | 0.019, 0.004 | -0.022, -0.003 |
+| Scatter of 1 km blocks | 0.67 rad | 0.13 rad | 0.11 rad | 0.17 rad | 0.30 rad |
+
+Both conjugate the pair the same way, and no ramp separates them. Mojave's phase is nearly flat, so there the sum agrees too and only the difference tells the conventions apart. The constant offset on the Etna pair is not explained. It does not change what the fringes say.
+
+Along azimuth, the Etna offset drifts by about 0.3 rad within a burst, differently in each burst. Both processors coregister geometrically, so they disagree slightly about the azimuth misregistration, which in TOPS mode shows as a phase that changes along the burst.
+
+### Phase steps at burst seams
+
+Neither this package nor HyP3's single-burst product estimates the azimuth misregistration from the burst overlaps (Enhanced Spectral Diversity). What geometric coregistration leaves steps the phase where two bursts overlap, by an amount proportional to the change of the Doppler centroid between them. The seam comparison measures the step, the first burst minus the second, on the same pixels of the overlap in both processors:
+
+| Seam | This package | HyP3 |
+| --- | --- | --- |
+| Etna 092582 / 092583 | -0.36 rad | -0.30 rad |
+| Etna 092583 / 092584 | -0.47 rad | -0.60 rad |
+
+HyP3 steps the same way and by about as much, so the step is in the data rather than introduced by this package. The steps differ by as much as their offsets differ between the bursts. Removing the step would take ESD, which needs both bursts coregistered together.
 
 ## Regenerating a record
 

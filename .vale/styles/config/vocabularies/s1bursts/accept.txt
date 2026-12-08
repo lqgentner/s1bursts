@@ -8,6 +8,7 @@ codecov
 COGs
 conda
 configs?
+coregister
 coregistered
 coregisters
 coregistration
@@ -26,12 +27,14 @@ geocodes
 georeferencing
 Geoscience
 goldens
+Goldstein
 Herrmann
 Hogenson
 [Ii]nterferograms?
 Konkordiaplatz
 Kristenson
 Martigny
+misregistration
 mosaicking
 multitemporal
 namespace

@@ -89,6 +89,7 @@ SNAP is the reference implementation for the processing graphs, so its output ca
 | --- | --- | --- |
 | RTC (`gamma0`, `scattering_area`) | [OPERA RTC-S1](https://hyp3-docs.asf.alaska.edu/guides/opera_rtc_product_guide/) | NASA/JPL, ISCE3 |
 | Coherence (`coherence`) | [HyP3 burst InSAR](https://hyp3-docs.asf.alaska.edu/guides/burst_insar_product_guide) | ASF, ISCE2 topsApp |
+| Interferogram phase (`ifg_real`, `ifg_imag`) | HyP3 burst InSAR | ASF, ISCE2 topsApp |
 
 Both are burst-level on the same ESA burst IDs and use the same Copernicus GLO-30 DEM, so the processing chain is the substantial difference.
 
@@ -99,7 +100,7 @@ uv run --env-file .env pytest -m validation
 
 Needs CDSE credentials, Earthdata credentials (`EOSDIS_USERNAME` / `EOSDIS_PASSWORD`, which are also the HyP3 login), and SNAP. Each scene downloads bursts and runs GPT, so this takes a few minutes. The committed records are `tests/fixtures/opera_reference.json` and `tests/fixtures/insar_reference.json`. Regenerate them with the `regenerate_*_reference.py` scripts beside them and review the diff, since every moved number is a change in what users receive.
 
-HyP3 processes on demand, so its half has to be ordered first — one job per scene, a quarter of an hour each, paid for in HyP3 credits:
+HyP3 processes on demand, so its half has to be ordered first — one job per scene and per seam burst, a quarter of an hour each, paid for in HyP3 credits:
 
 ```bash
 uv run --env-file .env python tests/fixtures/regenerate_insar_reference.py --submit
@@ -107,7 +108,7 @@ uv run --env-file .env python tests/fixtures/regenerate_insar_reference.py --sub
 
 Without `--submit` the script uses jobs already completed under the account and stops if there are none. `pytest -m validation` does the same and skips instead, unless `S1BURSTS_HYP3_SUBMIT=1` says it may order them itself. Products expire about two weeks after processing and then have to be ordered again — which is why `S1BURSTS_REQUIRE_VALIDATION=1` exists, turning any skipped validation test into a failure the same way `S1BURSTS_REQUIRE_INTEGRATION` does, so that a release check fails when the campaign never ran.
 
-[`tests/fixtures/REFERENCE.md`](tests/fixtures/REFERENCE.md) describes both reference products and the conditions each comparison depends on. For OPERA, the static layers are compared against the acquisition they were derived from, and gamma-0 is averaged in power. For HyP3, its coherence is a different estimator (phase-sigma, measured on Goldstein-filtered phase, which saturates near 1 over coherent ground), and it must be ordered at 5 × 1 looks, the setting whose estimation window matches this package's. Those are why the HyP3 comparison asserts ordering, a bounded signed offset and geolocation rather than equality of values, and why each scene declares whether its reference shows a pattern: the claims are selected from that declaration when tests are collected, so every claim a scene makes is asserted rather than skipped.
+[`tests/fixtures/REFERENCE.md`](tests/fixtures/REFERENCE.md) describes both reference products and the conditions each comparison depends on. For OPERA, the static layers are compared against the acquisition they were derived from, and gamma-0 is averaged in power. For HyP3, its coherence is a different estimator (phase-sigma, measured on Goldstein-filtered phase, which saturates near 1 over coherent ground), and it must be ordered at 5 × 1 looks, the setting whose estimation window matches this package's. Those are why the HyP3 comparison asserts ordering, a bounded signed offset and geolocation rather than equality of values, and why each scene declares whether its reference shows a pattern: the claims are selected from that declaration when tests are collected, so every claim a scene makes is asserted rather than skipped. HyP3's wrapped phase is Goldstein-filtered, so the phase is compared through circular statistics of the difference: one convention of conjugation, a bounded constant offset and no ramp. The neighbouring Etna bursts of the tutorial pair are compared for phase alone, and so are their overlaps in both processors: HyP3 steps at each seam as this package does, because neither applies ESD, so the step is in the data.
 
 SNAP output is bit-reproducible run to run, and does not depend on `-q` or `-Xmx`, so a product golden can be a checksum and a CI container with fewer CPUs than a dev machine cannot move it. It is specific to one SNAP version, though (see [SNAP versions](#snap-versions)). s1ard is built on SNAP, so comparing against it is circular and validates nothing.
 
