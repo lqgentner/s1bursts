@@ -9,6 +9,7 @@ comparison and live with the campaign that defines them.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -180,6 +181,56 @@ def read_aligned(
                 extras.append(read_shared(src, band))
 
     return array_a, array_b, extras, alignment
+
+
+def read_common(sources: Sequence[tuple[Path, Band]]) -> list[np.ndarray]:
+    """Read one band of each of several rasters over the extent all of them cover.
+
+    The several-raster form of `read_aligned`, for comparisons that need more
+    than two products on one window, such as the overlap of two bursts in two
+    processors.
+
+    Parameters
+    ----------
+    sources : sequence of (pathlib.Path, str or int)
+        Each raster and the band to read from it, by its description or by
+        its 1-based index, as in `read_aligned`.
+
+    Returns
+    -------
+    list of numpy.ndarray
+        The bands, in the order given, on the common window.
+
+    Raises
+    ------
+    ValueError
+        If the rasters differ in CRS or resolution, sit on incompatible grids,
+        or have no extent in common, or if a raster has no band with the
+        requested description or index.
+    """
+    with ExitStack() as stack:
+        datasets = [stack.enter_context(rasterio.open(path)) for path, _ in sources]
+        first = datasets[0]
+        for other in datasets[1:]:
+            _grid_offsets(first, other)
+        res_x, res_y = first.res
+        left = max(src.bounds.left for src in datasets)
+        right = min(src.bounds.right for src in datasets)
+        bottom = max(src.bounds.bottom for src in datasets)
+        top = min(src.bounds.top for src in datasets)
+        if right <= left or top <= bottom:
+            msg = "rasters have no extent in common"
+            raise ValueError(msg)
+        arrays = []
+        for src, (_, band) in zip(datasets, sources, strict=True):
+            window = Window(
+                round((left - src.transform.c) / res_x),
+                round((src.transform.f - top) / res_y),
+                round((right - left) / res_x),
+                round((top - bottom) / res_y),
+            )
+            arrays.append(src.read(_band_index(src, band), window=window).astype("float64"))
+    return arrays
 
 
 def block_mean(values: np.ndarray, valid: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:

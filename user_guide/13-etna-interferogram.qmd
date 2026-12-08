@@ -14,8 +14,10 @@ phase difference between the two acquisitions records how far the ground moved.
 ::: {.callout-note}
 - Interferograms are experimental in s1bursts.
 - The phase is wrapped. s1bursts doesn't unwrap it.
-- The phase might step slightly between neighboring bursts, because each
-  burst is processed on its own.
+- The phase can step by a few tenths of a radian between neighboring bursts.
+  Each burst is aligned with its pair from the orbits alone, and what that
+  leaves misaligned shows as a step where two bursts overlap. ASF's HyP3 burst
+  interferograms step by as much.
 :::
 
 ```{python}

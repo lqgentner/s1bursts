@@ -1,10 +1,11 @@
-"""Validate SNAP coherence against ASF HyP3 burst InSAR.
+"""Validate SNAP coherence and interferometric phase against ASF HyP3 burst InSAR.
 
 See ``fixtures/REFERENCE.md`` for reference details and run requirements.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -18,17 +19,24 @@ from tests.insar_validation import (
     BLOCK,
     GRID_SPACING,
     PATTERNED_SCENES,
+    PHASE_SCENES,
     SATURATED_SCENES,
     SCENES,
+    SEAMS,
     Scene,
     _erode,
     agreement,
     alignment_scan,
+    phase_agreement,
+    phase_valid_mask,
+    seam_step,
+    wrapped_difference,
 )
 from tests.validation_toolchain import workdir
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # Contract bounds. Deliberately looser than the measured values: they state what
 # must be true of any correct build, not what this particular SNAP produced.
@@ -52,6 +60,26 @@ MIN_PEAK_CONTRAST = 0.01
 HIGH_REFERENCE_MEDIAN = 0.90
 
 BLOCK_KEY = f"block_{BLOCK}x{BLOCK}_{int(BLOCK * GRID_SPACING)}m"
+
+# Phase bounds, as loose as the coherence ones. HyP3's phase is
+# Goldstein-filtered and ours is not, so the two never agree pixel for pixel;
+# what must hold is that they describe the same fringes.
+MIN_PHASE_AGREEMENT = 0.45
+# The constant offset is unexplained and reaches 0.87 rad on the Etna pair
+# (see fixtures/REFERENCE.md). A constant does not change what the fringes
+# say, but a wrong conjugation, a reference phase removed twice or a missing
+# flat-earth phase would not stay below this.
+MAX_PHASE_OFFSET_RAD = 1.2
+# A residual flat-earth, orbital or topographic phase would tilt the
+# difference; 0.06 rad/km is still under 5 rad across a whole burst.
+MAX_PHASE_RAMP_RAD_PER_KM = 0.06
+
+# Seam bounds. Both processors coregister a burst geometrically, without ESD,
+# so a misregistration both inherit from the orbits steps the phase at a seam
+# in both. The step must be there in the reference, or the seam no longer
+# shows what it was chosen for, and ours must match it.
+MIN_REFERENCE_STEP_RAD = 0.15
+MAX_STEP_DIFFERENCE_RAD = 0.3
 
 
 def _settings_have_cdse() -> bool:
@@ -77,36 +105,81 @@ requires_prerequisites = pytest.mark.skipif(
 )
 
 
+@dataclass(frozen=True)
+class _Session:
+    """What every comparison of one test session shares."""
+
+    work: Path
+    hyp3: Any
+    allow_submit: bool
+    cache: dict[str, dict[str, Any]]
+
+
 @pytest.fixture(scope="session")
-def campaign(tmp_path_factory: pytest.TempPathFactory) -> Callable[[Scene], dict[str, Any]]:
-    """Run each scene comparison once per test session."""
+def _session(tmp_path_factory: pytest.TempPathFactory) -> _Session:
+    """Log in to HyP3 once per test session."""
     for module in ("hyp3_sdk", "asf_search"):
         pytest.importorskip(module, reason="install the `validation` dependency group")
     # Imported lazily so that collecting this module does not require the
     # optional `validation` dependency group.
-    from tests.fixtures.regenerate_insar_reference import (  # noqa: PLC0415
-        NoReferenceJobError,
-        compare_scene,
-        login,
+    from tests.fixtures.regenerate_insar_reference import login  # noqa: PLC0415
+
+    return _Session(
+        work=workdir(tmp_path_factory, "insar-validation"),
+        hyp3=login(),
+        allow_submit=os.environ.get("S1BURSTS_HYP3_SUBMIT") == "1",
+        cache={},
     )
 
-    work = workdir(tmp_path_factory, "insar-validation")
-    hyp3 = login()
-    allow_submit = os.environ.get("S1BURSTS_HYP3_SUBMIT") == "1"
-    cache: dict[str, dict[str, Any]] = {}
+
+def _cached(session: _Session, name: str, compare: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Run a comparison once per session, skipping when no reference may be ordered."""
+    from tests.fixtures.regenerate_insar_reference import NoReferenceJobError  # noqa: PLC0415
+
+    if name not in session.cache:
+        try:
+            session.cache[name] = compare()
+        except NoReferenceJobError as error:
+            pytest.skip(str(error))
+    return session.cache[name]
+
+
+@pytest.fixture(scope="session")
+def campaign(_session: _Session) -> Callable[[Scene], dict[str, Any]]:
+    """Run each scene comparison once per test session."""
+    from tests.fixtures.regenerate_insar_reference import (  # noqa: PLC0415
+        compare_phase_scene,
+        compare_scene,
+    )
 
     def run(scene: Scene) -> dict[str, Any]:
-        if scene.name not in cache:
-            try:
-                cache[scene.name] = compare_scene(
-                    scene,
-                    work,
-                    hyp3,
-                    allow_submit=allow_submit,
-                )
-            except NoReferenceJobError as error:
-                pytest.skip(str(error))
-        return cache[scene.name]
+        # The seam scenes are compared for phase only.
+        compare = compare_scene if scene in SCENES else compare_phase_scene
+        return _cached(
+            _session,
+            scene.name,
+            lambda: compare(
+                scene, _session.work, _session.hyp3, allow_submit=_session.allow_submit
+            ),
+        )
+
+    return run
+
+
+@pytest.fixture(scope="session")
+def seam_campaign(_session: _Session) -> Callable[[tuple[Scene, Scene]], dict[str, Any]]:
+    """Run each seam comparison once per test session."""
+    from tests.fixtures.regenerate_insar_reference import compare_seam  # noqa: PLC0415
+
+    def run(seam: tuple[Scene, Scene]) -> dict[str, Any]:
+        first, second = seam
+        return _cached(
+            _session,
+            f"{first.name}+{second.name}",
+            lambda: compare_seam(
+                first, second, _session.work, _session.hyp3, allow_submit=_session.allow_submit
+            ),
+        )
 
     return run
 
@@ -237,6 +310,82 @@ class TestSaturatedReferenceContract:
         )
 
 
+@pytest.mark.validation
+@requires_prerequisites
+@pytest.mark.parametrize("scene", PHASE_SCENES, ids=_scene_ids(PHASE_SCENES))
+class TestPhaseContract:
+    """Claims about the wrapped phase of the interferogram."""
+
+    def test_the_phase_shows_the_same_fringes(
+        self,
+        scene: Scene,
+        campaign: Callable[[Scene], dict[str, Any]],
+    ) -> None:
+        """Check that the difference to HyP3 is concentrated around one value."""
+        phase = campaign(scene)["phase"]
+
+        assert phase["resultant_length"] > MIN_PHASE_AGREEMENT, (
+            f"{scene.name}: the phase differs from HyP3's with a mean resultant length "
+            f"of only {phase['resultant_length']}"
+        )
+
+    def test_the_pair_is_conjugated_as_in_isce2(
+        self,
+        scene: Scene,
+        campaign: Callable[[Scene], dict[str, Any]],
+    ) -> None:
+        """A reversed pair would agree with HyP3 only when the two phases are summed."""
+        phase = campaign(scene)["phase"]
+
+        assert phase["resultant_length"] > phase["conjugate_resultant_length"], (
+            f"{scene.name}: the phase agrees better with HyP3's negated "
+            f"({phase['conjugate_resultant_length']}) than with HyP3's "
+            f"({phase['resultant_length']})"
+        )
+
+    def test_the_offset_and_ramp_stay_bounded(
+        self,
+        scene: Scene,
+        campaign: Callable[[Scene], dict[str, Any]],
+    ) -> None:
+        """Check that no constant or planar phase separates the two."""
+        phase = campaign(scene)["phase"]
+
+        assert abs(phase["offset_rad"]) < MAX_PHASE_OFFSET_RAD, (
+            f"{scene.name}: the phase is offset from HyP3's by {phase['offset_rad']} rad"
+        )
+        ramp = phase["ramp_rad_per_km"]
+        assert max(abs(value) for value in ramp) < MAX_PHASE_RAMP_RAD_PER_KM, (
+            f"{scene.name}: the difference to HyP3 tilts by {ramp} rad/km (row, column)"
+        )
+
+
+@pytest.mark.validation
+@requires_prerequisites
+@pytest.mark.parametrize("seam", SEAMS, ids=["+".join(s.name for s in seam) for seam in SEAMS])
+class TestSeamContract:
+    """Claims about the phase step between neighbouring bursts."""
+
+    def test_the_step_is_the_one_isce2_shows(
+        self,
+        seam: tuple[Scene, Scene],
+        seam_campaign: Callable[[tuple[Scene, Scene]], dict[str, Any]],
+    ) -> None:
+        """Check that HyP3 steps at the seam too, by as much as this package."""
+        result = seam_campaign(seam)
+        ours, theirs = result["ours"]["step_rad"], result["hyp3"]["step_rad"]
+
+        assert abs(theirs) > MIN_REFERENCE_STEP_RAD, (
+            f"{result['bursts']}: HyP3 steps by only {theirs} rad at this seam, so it no "
+            "longer shows a misregistration both processors share"
+        )
+        difference = float(wrapped_difference(np.array(ours), np.array(theirs)))
+        assert abs(difference) < MAX_STEP_DIFFERENCE_RAD, (
+            f"{result['bursts']}: the phase steps by {ours} rad at this seam, "
+            f"HyP3's by {theirs} rad"
+        )
+
+
 class TestComparisonHelpers:
     """The comparison machinery itself, which the claims above depend on."""
 
@@ -294,3 +443,85 @@ class TestComparisonHelpers:
 
         assert eroded[7:13, 7:13].all()
         assert eroded.sum() == 6 * 6
+
+
+class TestPhaseHelpers:
+    """The phase comparison machinery."""
+
+    @staticmethod
+    def _fringes(
+        rng: np.random.Generator, noise: float = 0.3, size: int = 300
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Build a wrapped fringe pattern and a noisy copy of it."""
+        rows, cols = np.mgrid[0:size, 0:size]
+        truth = 0.15 * cols + 2.0 * np.sin(rows / 15)
+        return np.angle(np.exp(1j * truth)), np.angle(
+            np.exp(1j * (truth + rng.normal(0.0, noise, truth.shape)))
+        )
+
+    def test_a_constant_offset_is_recovered_across_the_wrap(self) -> None:
+        """Check that an offset is measured whichever way the phase wraps."""
+        rng = np.random.default_rng(3)
+        ours, theirs = self._fringes(rng)
+        theirs = np.angle(np.exp(1j * (theirs - 3.0)))
+
+        stats = phase_agreement(ours, theirs, np.ones(ours.shape, dtype=bool))
+
+        assert abs(stats["offset_rad"] - 3.0) < 0.02
+        assert stats["resultant_length"] > 0.9
+        assert stats["conjugate_resultant_length"] < 0.2
+        assert max(abs(g) for g in stats["ramp_rad_per_km"]) < 0.05
+
+    def test_the_other_sign_convention_is_detected(self) -> None:
+        """A pair conjugated the other way agrees only when the phases are summed."""
+        rng = np.random.default_rng(4)
+        ours, theirs = self._fringes(rng)
+
+        stats = phase_agreement(ours, -theirs, np.ones(ours.shape, dtype=bool))
+
+        assert stats["conjugate_resultant_length"] > 0.9
+        assert stats["resultant_length"] < 0.2
+
+    def test_a_ramp_between_the_two_is_measured(self) -> None:
+        """Check the plane through the difference in radians per kilometre."""
+        rng = np.random.default_rng(5)
+        ours, theirs = self._fringes(rng, noise=0.1, size=500)
+        rows = np.arange(ours.shape[0])[:, np.newaxis]
+        # 0.002 rad per 20 m row is 0.1 rad/km.
+        ramped = np.angle(np.exp(1j * (ours + 0.002 * rows)))
+
+        stats = phase_agreement(ramped, theirs, np.ones(ours.shape, dtype=bool))
+
+        assert abs(stats["ramp_rad_per_km"][0] - 0.1) < 0.01
+        assert abs(stats["ramp_rad_per_km"][1]) < 0.01
+        assert stats["block_scatter_rad"] < 0.05
+
+    def test_seam_step_is_the_circular_mean_difference(self) -> None:
+        """Check the step between two views of one overlap."""
+        rng = np.random.default_rng(6)
+        first, second = self._fringes(rng)
+        second = np.angle(np.exp(1j * (second - 0.45)))
+
+        stats = seam_step(first, second, np.ones(first.shape, dtype=bool))
+
+        assert abs(stats["step_rad"] - 0.45) < 0.02
+
+    def test_hyp3_zero_and_low_coherence_are_not_compared(self) -> None:
+        """Check the pixels the phase comparison excludes."""
+        ours = np.full((30, 30), 1.0)
+        theirs = np.full((30, 30), 1.0)
+        coherence = np.full((30, 30), 0.8)
+        theirs[15, 15] = 0.0
+        coherence[10, 10] = 0.2
+
+        valid = phase_valid_mask(ours, theirs, coherence, erosion_px=0)
+
+        assert not valid[15, 15]
+        assert not valid[10, 10]
+        assert valid.sum() == 30 * 30 - 2
+
+    def test_wrapped_difference_stays_within_pi(self) -> None:
+        """Check that differences across the wrap stay small."""
+        diff = wrapped_difference(np.array([3.1]), np.array([-3.1]))
+
+        assert abs(diff[0] - (6.2 - 2 * np.pi)) < 1e-12
