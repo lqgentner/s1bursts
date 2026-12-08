@@ -200,8 +200,10 @@ def snap_dem_module_version(gpt_path: Path) -> tuple[int, ...] | None:
     SNAP versions its modules separately from the installation: a module update
     leaves ``VERSION.txt`` unchanged. Reads the version the module's jar declares,
     in the installation and in the user's SNAP directory, where updates land when
-    the installation is not writable, and returns the newer. Not cached: the module
-    is updated independently of SNAP, possibly while a process is running.
+    the installation is not writable, and returns the newer. The jar is read
+    rather than NetBeans' ``update_tracking`` record, which the conda package
+    lacks. Not cached: the module is updated independently of SNAP, possibly
+    while a process is running.
 
     Parameters
     ----------

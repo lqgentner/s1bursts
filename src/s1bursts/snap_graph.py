@@ -112,6 +112,15 @@ def _emit_xml(graph: Element, *, pretty: bool = True) -> str:
 # ---------------------------------------------------------------------------
 
 
+# Under SNAP 14.0.0 to 14.0.2 the operators after this node never see the
+# precise orbit: Apply-Orbit-File applies it in doExecute() (microwave-toolbox
+# 856274776), and GPF initializes every node of a graph before executing any,
+# so Back-Geocoding, Interferogram and Terrain-Correction read the annotated
+# orbit. Their orbit metadata names the orbit file `-`. A standalone
+# Apply-Orbit-File run is unaffected. Fixed upstream on master (6751fc23b), not
+# on 14.x; left to upstream. On the validation pairs it moves the interferogram
+# phase by a near-constant 1.78 rad (Aletsch) and 0.09 rad (Mojave); with the
+# orbit applied in a separate run, SNAP 14 matches SNAP 13 within 0.001 rad.
 def _apply_orbit_file(graph: Element, node_id: str, source: str) -> str:
     node = _new_node(graph, node_id, "Apply-Orbit-File", [source])
     p = _new_params(node)
@@ -305,7 +314,11 @@ def _interferogram(
     _add_param(p, "srpNumberPoints", 501)
     _add_param(p, "orbitDegree", 3)
     # The operator's own coherence is the estimate `Coherence` makes with its
-    # bias correction and phase-ramp removal off, which this operator lacks.
+    # bias correction and phase-ramp removal off, which this operator lacks:
+    # bit-identical under SNAP 14.0.0 on burst 30346 at the default window, in
+    # radar geometry. SNAP 14's cohWinSizeMeters, subtractSeamSteps and
+    # gslcModeAutoDetected are not written: their defaults leave the operator
+    # unchanged, and SNAP 13 would reject them.
     _add_param(p, "includeCoherence", value=True)
     _add_param(p, "cohWinAz", win_az)
     _add_param(p, "cohWinRg", win_rg)

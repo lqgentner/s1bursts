@@ -2,7 +2,9 @@ name: Build and push SNAP container
 
 # The SNAP image (containers/Dockerfile.snap) changes only when the SNAP version
 # is bumped, so it is built on demand rather than on a schedule. The integration
-# workflow pins a tag of it; bump that pin after publishing here.
+# workflow pins a tag of it; bump that pin after publishing here. Installing
+# SNAP per integration run would be slow, and the Actions cache expires after
+# seven days, the interval of the weekly schedule.
 
 on:
   workflow_dispatch:
