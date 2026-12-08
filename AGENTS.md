@@ -245,6 +245,7 @@ A missing tag is a difference like any other: a file that does not record a comp
 - **Inputs must be unanimous** under the rules of [Composite inputs](#composite-inputs), through the same `_agreed_tags`. Polarization is part of the group, so two polarizations of one pair give two rasters.
 - **Tags are built for the stitched raster.** `stitched_interferogram_metadata()` stamps `PIPELINE_SOFTWARE(_VERSION, _URL)` and `PRODUCT_LEVEL = L3` itself and inherits only the setting tags, the DEM and the SNAP version.
 - **The trim is the one of a coherence product made with the same settings**, the window's rule and, if multilooked, the wider of it and the multilook's.
+- **The mosaic is built in blocks** of `_BLOCK` pixels and written block by block, so memory does not grow with the number of bursts. Each burst's coherence band is read whole once, one burst at a time, to find the first and last finite pixel of each row and column (`_mosaic.EdgeExtents`). Those extents give the exact edge depth inside any block. The depth is therefore not capped at a search margin as in a composite, and two bursts are never tied beyond it. The output is identical to mosaicking the whole extent at once. The block cache of GDAL (`GDAL_CACHEMAX`, 5 % of RAM by default) holds the largest share of the memory a stitch takes.
 
 ## Releasing
 

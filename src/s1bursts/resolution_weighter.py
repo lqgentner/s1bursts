@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from freezebase.raster import build_rasterio_profile, rasterio_open, write_cog
 import numpy as np
 from pandas import Timestamp
-from rasterio.windows import from_bounds
 
 from s1bursts import _mosaic, product_tags
 from s1bursts.errors import (
@@ -60,11 +59,9 @@ from s1bursts.time_range import TimeRange, calendar_day
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Sequence
-    from pathlib import Path
 
     from freezebase.mgrs import MGRSGeoBox
     from numpy.typing import NDArray
-    from upath import UPath
 
     from s1bursts.filemanager import FileManager
     from s1bursts.product_tags import RasterMetadata
@@ -99,9 +96,6 @@ class _PassObservations:
 
 
 _DEFAULT_PROFILE_KEY = "default"
-
-# Largest sub-pixel offset, in pixels, still read as grid-aligned.
-_ALIGNMENT_TOLERANCE = 1e-3
 
 
 def _split_profiles(
@@ -1376,51 +1370,12 @@ class ResolutionWeighter:
             msg = f"product file not found: {path}"
             raise CompositeInputError(msg)
         try:
-            return product, self._read_window(path, geobox, band, margin)
+            return product, _mosaic.read_on_grid(
+                path, geobox.crs, geobox.resolution.x, geobox.boundingbox, band, margin
+            )
         except OSError as err:
             msg = f"cannot read '{path.name}': {err}"
             raise CompositeInputError(msg) from err
-
-    @staticmethod
-    def _read_window(
-        path: Path | UPath,
-        geobox: MGRSGeoBox,
-        band: int,
-        margin: int = 0,
-    ) -> NDArray[np.float32]:
-        """Read one band of ``path`` on the grid of ``geobox`` widened by ``margin`` pixels."""
-        left, bottom, right, top = geobox.boundingbox
-        pad_x = margin * geobox.resolution.x
-        pad_y = margin * abs(geobox.resolution.y)
-        with rasterio_open(path) as src:
-            if src.crs != geobox.crs:
-                msg = (
-                    f"'{path.name}' is in {src.crs}, but the target grid is "
-                    f"{geobox.crs}; reproject it or compose onto its own grid."
-                )
-                raise InconsistentInputsError(msg)
-            if src.res != (geobox.resolution.x, abs(geobox.resolution.y)):
-                msg = (
-                    f"'{path.name}' has {src.res[0]} m pixels, but the target grid has "
-                    f"{geobox.resolution.x} m; all inputs must share the output grid."
-                )
-                raise InconsistentInputsError(msg)
-            win = from_bounds(
-                left - pad_x, bottom - pad_y, right + pad_x, top + pad_y, transform=src.transform
-            )
-            # Rounding the window would silently shift an input whose pixel
-            # corners do not coincide with the target grid's.
-            offsets = (win.col_off, win.row_off)
-            if any(abs(o - round(o)) > _ALIGNMENT_TOLERANCE for o in offsets):
-                msg = (
-                    f"'{path.name}' is offset from the target grid by a fraction of a "
-                    f"pixel ({offsets[0]:.3f}, {offsets[1]:.3f}); all inputs must share "
-                    "the output grid."
-                )
-                raise InconsistentInputsError(msg)
-            win = win.round_lengths().round_offsets()
-            data = src.read(band, window=win, boundless=True, fill_value=np.nan)
-        return data.astype(np.float32)
 
     def _remove(self, product: CompositeProduct) -> None:
         """Delete every layer file of ``product``'s identity, so no earlier composite remains."""

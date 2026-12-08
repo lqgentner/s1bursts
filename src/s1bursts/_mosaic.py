@@ -14,16 +14,23 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
+from freezebase.raster import rasterio_open
 import numpy as np
+from rasterio.windows import Window, from_bounds
 
-from s1bursts.errors import CompositeInputError, EmptyCompositeError
+from s1bursts.errors import CompositeInputError, EmptyCompositeError, InconsistentInputsError
 from s1bursts.product import CoherenceProduct, InterferogramProduct
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
+    from pathlib import Path
 
     from numpy.typing import NDArray
+    from odc.geo.crs import CRS as ODC_CRS
     from pandas import Timestamp
+    from rasterio.crs import CRS
+    from rasterio.io import DatasetReader
+    from upath import UPath
 
     from s1bursts.resolution_weighter import ComposableProduct
 
@@ -32,6 +39,7 @@ logger = logging.getLogger(__name__)
 type OrbitDateKey = tuple[int, Timestamp]
 type BurstKey = tuple[int, Timestamp, int, str]
 type LoadedBand = tuple[ComposableProduct, NDArray[np.float32]]
+type Bounds = tuple[float, float, float, float]
 
 # How far beyond the cell a burst's data edge is looked for, in metres. The
 # overlap rule is exact for overlaps up to twice as wide; the widest measured
@@ -43,6 +51,10 @@ EDGE_SEARCH_MARGIN_M = 3000.0
 GROUND_RANGE_SAMPLE_M = 3.9
 # Azimuth line spacing of IW SLCs.
 AZIMUTH_LINE_M = 14.0
+
+# Largest offset of an input's pixel corners from the target grid, in pixels,
+# still read as aligned.
+ALIGNMENT_TOLERANCE = 1e-3
 
 
 @dataclass(frozen=True)
@@ -148,26 +160,117 @@ def edge_depth(finite: NDArray[np.bool_], margin: int) -> NDArray[np.integer[Any
     edge lies outside the read. Meaningless at non-finite pixels.
     """
     height, width = finite.shape
-    inner_rows = slice(margin, height - margin)
-    inner_cols = slice(margin, width - margin)
-    rows = np.arange(height, dtype=np.int32)[inner_rows, np.newaxis]
-    cols = np.arange(width, dtype=np.int32)[np.newaxis, inner_cols]
-    # argmax returns the first True; on the reversed axis, the last.
-    row_first = finite.argmax(axis=1).astype(np.int32)[inner_rows, np.newaxis]
-    row_last = (width - 1 - finite[:, ::-1].argmax(axis=1)).astype(np.int32)[
-        inner_rows, np.newaxis
-    ]
-    col_first = finite.argmax(axis=0).astype(np.int32)[np.newaxis, inner_cols]
-    col_last = (height - 1 - finite[::-1].argmax(axis=0)).astype(np.int32)[np.newaxis, inner_cols]
-    deep = margin + 1
-    dtype = np.int16 if deep <= np.iinfo(np.int16).max else np.int32
-    depth = np.full((height - 2 * margin, width - 2 * margin), deep, dtype=dtype)
-    # One side at a time, so only one full-size temporary exists.
-    np.minimum(depth, cols - row_first + 1, out=depth, casting="unsafe")
-    np.minimum(depth, row_last - cols + 1, out=depth, casting="unsafe")
-    np.minimum(depth, rows - col_first + 1, out=depth, casting="unsafe")
-    np.minimum(depth, col_last - rows + 1, out=depth, casting="unsafe")
-    return depth
+    return EdgeExtents.of(finite).depth(
+        slice(margin, height - margin), slice(margin, width - margin), margin + 1
+    )
+
+
+@dataclass(frozen=True)
+class EdgeExtents:
+    """First and last finite pixel of every row and column of a read."""
+
+    # Column of the first and last finite pixel of each row.
+    row_first: NDArray[np.int32]
+    row_last: NDArray[np.int32]
+    # Row of the first and last finite pixel of each column.
+    col_first: NDArray[np.int32]
+    col_last: NDArray[np.int32]
+
+    @classmethod
+    def of(cls, finite: NDArray[np.bool_]) -> EdgeExtents:
+        """Find the extents of the finite pixels in ``finite``."""
+        height, width = finite.shape
+        # argmax returns the first True; on the reversed axis, the last.
+        return cls(
+            row_first=finite.argmax(axis=1).astype(np.int32),
+            row_last=(width - 1 - finite[:, ::-1].argmax(axis=1)).astype(np.int32),
+            col_first=finite.argmax(axis=0).astype(np.int32),
+            col_last=(height - 1 - finite[::-1].argmax(axis=0)).astype(np.int32),
+        )
+
+    def depth(self, rows: slice, cols: slice, cap: int) -> NDArray[np.integer[Any]]:
+        """Depth of the pixels in ``rows`` and ``cols`` of the read, capped at ``cap``.
+
+        The slices must give their start and stop. Meaningless at pixels
+        that are not finite.
+        """
+        row_index = np.arange(rows.start, rows.stop, dtype=np.int32)[:, np.newaxis]
+        col_index = np.arange(cols.start, cols.stop, dtype=np.int32)[np.newaxis, :]
+        row_first = self.row_first[rows, np.newaxis]
+        row_last = self.row_last[rows, np.newaxis]
+        col_first = self.col_first[np.newaxis, cols]
+        col_last = self.col_last[np.newaxis, cols]
+        dtype = np.int16 if cap <= np.iinfo(np.int16).max else np.int32
+        depth = np.full((row_index.size, col_index.size), cap, dtype=dtype)
+        # One side at a time, so only one full-size temporary exists.
+        np.minimum(depth, col_index - row_first + 1, out=depth, casting="unsafe")
+        np.minimum(depth, row_last - col_index + 1, out=depth, casting="unsafe")
+        np.minimum(depth, row_index - col_first + 1, out=depth, casting="unsafe")
+        np.minimum(depth, col_last - row_index + 1, out=depth, casting="unsafe")
+        return depth
+
+
+def read_on_grid(
+    path: Path | UPath,
+    crs: CRS | ODC_CRS,
+    res: float,
+    bounds: Sequence[float],
+    band: int,
+    margin: int = 0,
+) -> NDArray[np.float32]:
+    """Read one band of ``path`` within ``bounds`` widened by ``margin`` pixels, NaN outside.
+
+    Raises
+    ------
+    InconsistentInputsError
+        If ``path`` is not on the grid of ``crs``, ``res`` and ``bounds``.
+    """
+    with rasterio_open(path) as src:
+        win = grid_window(src, path.name, crs, res, bounds, margin)
+        data = src.read(band, window=win, boundless=True, fill_value=np.nan)
+    return data.astype(np.float32)
+
+
+def grid_window(
+    src: DatasetReader,
+    name: str,
+    crs: CRS | ODC_CRS,
+    res: float,
+    bounds: Sequence[float],
+    margin: int = 0,
+) -> Window:
+    """Return the window of ``bounds``, widened by ``margin`` pixels, in the pixels of ``src``.
+
+    Raises
+    ------
+    InconsistentInputsError
+        If ``src`` is in another CRS than ``crs``, its pixels are not
+        ``res`` square, or its pixel corners are offset from those of
+        ``bounds`` by a fraction of a pixel.
+    """
+    if src.crs != crs:
+        msg = f"'{name}' is in {src.crs}, but the target grid is {crs}; all inputs must share it."
+        raise InconsistentInputsError(msg)
+    if src.res != (res, res):
+        msg = (
+            f"'{name}' has {src.res[0]} m pixels, but the target grid has "
+            f"{res} m; all inputs must share the output grid."
+        )
+        raise InconsistentInputsError(msg)
+    left, bottom, right, top = bounds
+    pad = margin * res
+    win = from_bounds(left - pad, bottom - pad, right + pad, top + pad, transform=src.transform)
+    # Rounding the window would silently shift an input whose pixel corners
+    # do not coincide with the target grid's.
+    offsets = (win.col_off, win.row_off)
+    if any(abs(o - round(o)) > ALIGNMENT_TOLERANCE for o in offsets):
+        msg = (
+            f"'{name}' is offset from the target grid by a fraction of a "
+            f"pixel ({offsets[0]:.3f}, {offsets[1]:.3f}); all inputs must share "
+            "the output grid."
+        )
+        raise InconsistentInputsError(msg)
+    return win.round_lengths().round_offsets()
 
 
 def mosaic_by_orbit_date(
