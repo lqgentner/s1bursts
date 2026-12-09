@@ -1,6 +1,6 @@
 """SNAP GPT graph generation from typed Pydantic configs.
 
-Each product type (backscatter, coherence) has a frozen
+Each product type (backscatter, coherence, interferogram) has a frozen
 Pydantic config that describes the graph shape; ``build_*_graph(cfg)``
 functions emit the corresponding SNAP GPT XML on demand.
 
@@ -112,6 +112,16 @@ def _emit_xml(graph: Element, *, pretty: bool = True) -> str:
 # ---------------------------------------------------------------------------
 
 
+# Under SNAP 14.0.0 to 14.0.2 the operators after this node never see the
+# precise orbit: Apply-Orbit-File applies it in doExecute() (microwave-toolbox
+# 856274776), and GPF initializes every node of a graph before executing any,
+# so Back-Geocoding, Interferogram and Terrain-Correction read the annotated
+# orbit. Their orbit metadata names the orbit file `-`. A standalone
+# Apply-Orbit-File run is unaffected. Fixed upstream on master (6751fc23b), not
+# on 14.x; left to upstream. On the validation pairs it moves the interferogram
+# phase by 1.78 rad (Aletsch) and 0.09 rad (Mojave), and on another Aletsch
+# burst by 0.10 rad per km along azimuth. With the orbit applied in a separate
+# run, SNAP 14 matches SNAP 13 within 0.001 rad.
 def _apply_orbit_file(graph: Element, node_id: str, source: str) -> str:
     node = _new_node(graph, node_id, "Apply-Orbit-File", [source])
     p = _new_params(node)
@@ -285,17 +295,72 @@ def _coherence(
     return node_id
 
 
+def _interferogram(
+    graph: Element,
+    node_id: str,
+    source: str,
+    *,
+    win_az: int,
+    win_rg: int,
+    subtract_flat_earth_phase: bool,
+    subtract_topographic_phase: bool,
+    dem: str | Path,
+    nodata: float,
+    apply_egm: bool,
+) -> str:
+    node = _new_node(graph, node_id, "Interferogram", [source])
+    p = _new_params(node)
+    dem_name, dem_file = _dem_attrs(dem)
+    _add_param(p, "subtractFlatEarthPhase", subtract_flat_earth_phase)
+    _add_param(p, "srpPolynomialDegree", 5)
+    _add_param(p, "srpNumberPoints", 501)
+    _add_param(p, "orbitDegree", 3)
+    # The operator's own coherence is the estimate `Coherence` makes with its
+    # bias correction and phase-ramp removal off, which this operator lacks:
+    # bit-identical under SNAP 14.0.0 on burst 30346 at the default window, in
+    # radar geometry. SNAP 14's cohWinSizeMeters, subtractSeamSteps and
+    # gslcModeAutoDetected are not written: their defaults leave the operator
+    # unchanged, and SNAP 13 would reject them.
+    _add_param(p, "includeCoherence", value=True)
+    _add_param(p, "cohWinAz", win_az)
+    _add_param(p, "cohWinRg", win_rg)
+    # Pinned off for the reason given in `_coherence`.
+    _add_param(p, "squarePixel", value=False)
+    _add_param(p, "subtractTopographicPhase", subtract_topographic_phase)
+    _add_param(p, "demName", dem_name)
+    _add_param(p, "externalDEMFile", dem_file)
+    _add_param(p, "externalDEMNoDataValue", nodata)
+    _add_param(p, "externalDEMApplyEGM", apply_egm)
+    _add_param(p, "tileExtensionPercent", 100)
+    _add_param(p, "outputFlatEarthPhase", value=False)
+    _add_param(p, "outputTopoPhase", value=False)
+    _add_param(p, "outputElevation", value=False)
+    _add_param(p, "outputLatLon", value=False)
+    return node_id
+
+
+def _band_merge(graph: Element, node_id: str, sources: list[str]) -> str:
+    node = _new_node(graph, node_id, "BandMerge", sources)
+    p = _new_params(node)
+    # SNAP convention: scientific notation matches GraphBuilder output.
+    _add_param(p, "geographicError", "1.0E-5")
+    return node_id
+
+
 def _band_maths(
     graph: Element,
     node_id: str,
     source: str,
     *,
     target_bands: list[dict[str, Any]],
+    include_variables_element: bool = True,
 ) -> str:
     """Append a ``BandMaths`` node.
 
     ``target_bands`` items: each ``dict`` has ``name``, ``type``,
-    ``expression`` and ``noDataValue``.
+    ``expression`` and optionally ``unit`` and ``noDataValue``.  The
+    ``include_variables_element`` flag controls emission of the empty
+    ``<variables/>`` element that some SNAP-authored graphs include.
     """
     node = _new_node(graph, node_id, "BandMaths", [source])
     p = _new_params(node)
@@ -303,10 +368,14 @@ def _band_maths(
     for tb in target_bands:
         el = SubElement(tbs, "targetBand")
         _add_param(el, "name", tb["name"])
-        _add_param(el, "type", tb["type"])
+        _add_param(el, "type", tb.get("type", "float32"))
         _add_param(el, "expression", tb["expression"])
-        _add_param(el, "noDataValue", tb["noDataValue"])
-    SubElement(p, "variables")
+        if "unit" in tb:
+            _add_param(el, "unit", tb["unit"])
+        if "noDataValue" in tb:
+            _add_param(el, "noDataValue", tb["noDataValue"])
+    if include_variables_element:
+        SubElement(p, "variables")
     return node_id
 
 
@@ -323,6 +392,7 @@ def _terrain_correction(
     grid_spacing: float,
     align_to_standard_grid: bool,
     standard_grid_origin: tuple[float, float],
+    output_complex: bool = False,
 ) -> str:
     node = _new_node(graph, node_id, "Terrain-Correction", [source])
     p = _new_params(node)
@@ -347,7 +417,7 @@ def _terrain_correction(
     _add_param(p, "saveProjectedLocalIncidenceAngle", value=False)
     _add_param(p, "saveSelectedSourceBand", value=True)
     _add_param(p, "saveLayoverShadowMask", value=False)
-    _add_param(p, "outputComplex", value=False)
+    _add_param(p, "outputComplex", output_complex)
     _add_param(p, "applyRadiometricNormalization", value=False)
     _add_param(p, "saveSigmaNought", value=False)
     _add_param(p, "saveGammaNought", value=False)
@@ -415,10 +485,13 @@ def xml_to_mermaid(graph_xml: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-# SNAP 13 detects no-data by equality, so NaN reaches interpolation instead.
-# This finite marker works across supported versions, lies below every band,
-# whose expressions keep only positive values, and survives SNAP's
-# float32-to-double comparison exactly. `_finalize_product` converts it to the product's no-data.
+# Terrain-Correction recognizes no-data by `v == noDataValue`, which never holds
+# for NaN, so under SNAP 13 a NaN marker poisoned every pixel whose kernel
+# touched it (SNAP 14 also tests isNaN). Against this finite marker, bilinear
+# returns its upper-left sample and nearest never blends. It must lie outside
+# every band's range, including the signed interferogram parts (below 2**31),
+# and be exact in float32, because SNAP compares the float32 sample widened to
+# double: -1e12 and -1e30 are not. `_finalize_product` converts it to NaN.
 NODATA_SENTINEL: Final = -1099511627776.0  # -2**40
 
 _SENTINEL_EXPR = repr(NODATA_SENTINEL)
@@ -468,6 +541,31 @@ def _replace_zeros_target_bands_coherence() -> list[dict[str, Any]]:
             "noDataValue": _SENTINEL_EXPR,
         },
     ]
+
+
+# SNAP 14 renamed Back-Geocoding's stack suffixes: `mst` to `ref`, `slv1` to
+# `sec1`. The expressions below name those bands, so the wrong choice fails
+# graph parsing with "Undefined symbol".
+_SNAP_RENAMED_STACK_BANDS = (14,)
+
+
+def stack_band_suffixes(snap_version: tuple[int, ...] | None) -> tuple[str, str]:
+    """Back-Geocoding's primary and secondary band suffixes for a SNAP version.
+
+    Parameters
+    ----------
+    snap_version
+        SNAP version as returned by ``s1bursts.snap_client.snap_version``.
+        ``None`` selects the naming of SNAP 13 and earlier.
+
+    Returns
+    -------
+    tuple of str
+        The primary and secondary suffixes, e.g. ``("ref", "sec1")``.
+    """
+    if snap_version is not None and snap_version >= _SNAP_RENAMED_STACK_BANDS:
+        return ("ref", "sec1")
+    return ("mst", "slv1")
 
 
 # SNAP 14 added the `correctCoherenceBias` and `removeLocalPhaseRamp` options
@@ -526,6 +624,86 @@ def _coherence_option_values(
     return (None, None)
 
 
+def _intensity_target_bands(snap_version: tuple[int, ...] | None) -> list[dict[str, Any]]:
+    primary, secondary = stack_band_suffixes(snap_version)
+    return [
+        {
+            "name": "int1",
+            "type": "float32",
+            "expression": (
+                f"sq(i_${{swath}}_${{polarization}}_{primary}_${{date1}}) + "
+                f"sq(q_${{swath}}_${{polarization}}_{primary}_${{date1}})"
+            ),
+            "unit": "intensity",
+            "noDataValue": 0,
+        },
+        {
+            "name": "int2",
+            "type": "float32",
+            "expression": (
+                f"sq(i_${{swath}}_${{polarization}}_{secondary}_${{date2}}) + "
+                f"sq(q_${{swath}}_${{polarization}}_{secondary}_${{date2}})"
+            ),
+            "unit": "intensity",
+            "noDataValue": 0,
+        },
+    ]
+
+
+def _ifg_replace_zeros_target_bands() -> list[dict[str, Any]]:
+    # Terrain-Correction applies the real band's no-data value to the complex pair.
+    cond = "(int1 != 0) and (int2 != 0)"
+    return [
+        {
+            "name": "ifg_real",
+            "type": "float32",
+            "expression": (
+                f"{cond} ? i_ifg_${{swath}}_${{polarization}}_${{date1}}_${{date2}} : "
+                f"{_SENTINEL_EXPR}"
+            ),
+            "unit": "real",
+            "noDataValue": _SENTINEL_EXPR,
+        },
+        {
+            "name": "ifg_imag",
+            "type": "float32",
+            "expression": (
+                f"{cond} ? q_ifg_${{swath}}_${{polarization}}_${{date1}}_${{date2}} : "
+                f"{_SENTINEL_EXPR}"
+            ),
+            "unit": "imaginary",
+            "noDataValue": _SENTINEL_EXPR,
+        },
+        {
+            "name": "coherence",
+            "type": "float32",
+            # The coherence graph's expression, so the band is the coherence
+            # product's. An SLC sample that is zero inside the burst has no
+            # phase, but the window around it still estimates a coherence.
+            "expression": (
+                f"coh_${{swath}}_${{polarization}}_${{date1}}_${{date2}} > 0 ? "
+                f"coh_${{swath}}_${{polarization}}_${{date1}}_${{date2}} : {_SENTINEL_EXPR}"
+            ),
+            # Terrain-Correction with outputComplex compares every band's unit
+            # and fails on a band without one.
+            "unit": "coherence",
+            "noDataValue": _SENTINEL_EXPR,
+        },
+    ]
+
+
+def _pair_multilook(graph: Element, source: str, cfg: CoregisteredConfig) -> str:
+    """Add the optional ``Multilook`` of a pair graph and return the node to read from."""
+    if cfg.multilook is None:
+        return source
+    rg, az = cfg.multilook
+    # outputIntensity off averages every band as it is: i and q of the complex
+    # interferogram rather than its detected intensity, and the coherence.
+    return _multilook(
+        graph, "Multilook", source, n_rg_looks=rg, n_az_looks=az, output_intensity=False
+    )
+
+
 def build_backscatter_graph(cfg: BackscatterConfig) -> str:
     """Emit the SNAP GPT XML for the backscatter (RTC or GTC) pipeline."""
     # Only RTC has Terrain-Flattening, and only RTCConfig its settings.
@@ -556,6 +734,9 @@ def build_backscatter_graph(cfg: BackscatterConfig) -> str:
             additional_overlap=rtc.additional_overlap,
             oversampling=rtc.dem_oversampling,
         )
+    # After Terrain-Flattening, which divides by the simulated area without
+    # testing for no-data and so would rescale an earlier marker; SNAP 13's
+    # Terrain-Flattening also writes zeros of its own in layover.
     if cfg.replace_zeros_with_nan:
         src = _band_maths(
             g,
@@ -581,17 +762,11 @@ def build_backscatter_graph(cfg: BackscatterConfig) -> str:
     return _emit_xml(g)
 
 
-def build_coherence_graph(
-    cfg: CoherenceConfig,
-    *,
-    snap_version: tuple[int, ...] | None = None,
-) -> str:
-    """Single-shot SLC→Coherence→Terrain-Correction graph."""
-    correct_coherence_bias, remove_local_phase_ramp = _coherence_option_values(cfg, snap_version)
-    g = _new_graph()
+def _build_pair_prefix(g: Element, cfg: GeocodingConfig) -> str:
+    """Emit two Apply-Orbit-File nodes plus Back-Geocoding; return its id."""
     _apply_orbit_file(g, "Apply-Orbit-File-1", "${primary}")
     _apply_orbit_file(g, "Apply-Orbit-File-2", "${secondary}")
-    src = _back_geocoding(
+    return _back_geocoding(
         g,
         "Back-Geocoding",
         "Apply-Orbit-File-1",
@@ -601,6 +776,17 @@ def build_coherence_graph(
         resampling=cfg.img_resampling,
         nodata=cfg.external_dem_nodata,
     )
+
+
+def build_coherence_graph(
+    cfg: CoherenceConfig,
+    *,
+    snap_version: tuple[int, ...] | None = None,
+) -> str:
+    """Single-shot SLC→Coherence→Terrain-Correction graph."""
+    correct_coherence_bias, remove_local_phase_ramp = _coherence_option_values(cfg, snap_version)
+    g = _new_graph()
+    src = _build_pair_prefix(g, cfg)
     win_rg, win_az = cfg.window
     src = _coherence(
         g,
@@ -617,6 +803,7 @@ def build_coherence_graph(
         apply_egm=cfg.external_dem_apply_egm,
     )
     src = _topsar_deburst(g, "TOPSAR-Deburst", src)
+    src = _pair_multilook(g, src, cfg)
     if cfg.replace_zeros_with_nan:
         src = _band_maths(
             g,
@@ -636,6 +823,67 @@ def build_coherence_graph(
         grid_spacing=cfg.grid_spacing,
         align_to_standard_grid=cfg.align_to_standard_grid,
         standard_grid_origin=cfg.standard_grid_origin,
+    )
+    return _emit_xml(g)
+
+
+def build_interferogram_graph(
+    cfg: InterferogramConfig,
+    *,
+    snap_version: tuple[int, ...] | None = None,
+) -> str:
+    """Branched SLC→(Interferogram | intensities)→merge→deburst→Terrain-Correction graph.
+
+    The intensities only mark the SLC zero fill.
+    """
+    g = _new_graph()
+    src = _build_pair_prefix(g, cfg)
+    win_rg, win_az = cfg.window
+    _interferogram(
+        g,
+        "Interferogram",
+        src,
+        win_az=win_az,
+        win_rg=win_rg,
+        subtract_flat_earth_phase=cfg.subtract_flat_earth_phase,
+        subtract_topographic_phase=cfg.subtract_topographic_phase,
+        dem=cfg.dem,
+        nodata=cfg.external_dem_nodata,
+        apply_egm=cfg.external_dem_apply_egm,
+    )
+    _band_maths(
+        g,
+        "IntensityBands",
+        src,
+        target_bands=_intensity_target_bands(snap_version),
+        include_variables_element=False,
+    )
+    _band_merge(g, "BandMerge", ["Interferogram", "IntensityBands"])
+    src = _topsar_deburst(g, "TOPSAR-Deburst", "BandMerge")
+    src = _pair_multilook(g, src, cfg)
+    if cfg.replace_zeros_with_nan:
+        src = _band_maths(
+            g,
+            "ReplaceZerosWithNoData",
+            src,
+            target_bands=_ifg_replace_zeros_target_bands(),
+            include_variables_element=False,
+        )
+    _terrain_correction(
+        g,
+        "Terrain-Correction",
+        src,
+        dem=cfg.dem,
+        nodata=cfg.external_dem_nodata,
+        apply_egm=cfg.external_dem_apply_egm,
+        img_resampling=cfg.img_resampling,
+        dem_resampling=cfg.dem_resampling,
+        grid_spacing=cfg.grid_spacing,
+        align_to_standard_grid=cfg.align_to_standard_grid,
+        standard_grid_origin=cfg.standard_grid_origin,
+        # ifg_real / ifg_imag are tagged real / imaginary, so SNAP needs to keep
+        # them paired through projection.
+        output_complex=True,
     )
     return _emit_xml(g)
 
@@ -806,9 +1054,11 @@ class GeocodingConfig(BaseModel):
         snap_version
             SNAP version the graph will run under, from
             ``s1bursts.snap_client.snap_version``. The backscatter graph
-            does not vary with it; the coherence graph writes only the
-            options that version has (see ``supports_coherence_options``).
-            Defaults to SNAP 13 and earlier.
+            does not vary with it; the interferogram graph names the stack
+            bands accordingly (see ``stack_band_suffixes``) and the
+            coherence graph writes only the options that version has (see
+            ``supports_coherence_options``). Defaults to SNAP 13 and
+            earlier.
         """
 
     def to_mermaid(self, *, snap_version: tuple[int, ...] | None = None) -> str:
@@ -855,8 +1105,8 @@ class BackscatterConfig(GeocodingConfig):
     def to_xml(self, *, snap_version: tuple[int, ...] | None = None) -> str:
         """Build the backscatter graph XML for this config.
 
-        Takes ``snap_version`` for a uniform signature; only the coherence
-        graph has options that depend on it, so it does not change this one.
+        Takes ``snap_version`` for a uniform signature; this graph names no
+        Back-Geocoding bands, so the version does not change it.
         """
         return build_backscatter_graph(self)
 
@@ -902,25 +1152,51 @@ class GTCConfig(BackscatterConfig):
         return ["beta0"]
 
 
-class CoherenceConfig(GeocodingConfig):
-    """Configuration for the coherence pipeline.
+class CoregisteredConfig(GeocodingConfig):
+    """Shared configuration of the products made from a coregistered burst pair.
 
     Inherits every parameter of ``GeocodingConfig``.
 
-    No ``Multilook`` step is applied, unlike ``BackscatterConfig``. It
-    would save no runtime, since it can only sit after the coregistration and
-    phase-removal stages that dominate this graph, and placing it after the
-    ``Coherence`` operator averages coherence magnitudes and so cannot reduce
-    the small-window estimator bias. Use ``window`` to set the looks.
+    Parameters
+    ----------
+    window
+        Coherence estimation window ``(n_rg, n_az)`` in single-look samples.
+        SNAP's ``squarePixel`` option, which derives the azimuth window from
+        the range window and the scene geometry, is pinned off, so the window
+        given is the window applied.
+    subtract_flat_earth_phase
+        Remove the flat-earth phase.
+    subtract_topographic_phase
+        Remove the topographic phase using ``dem``.
+    multilook
+        Looks ``(n_rg, n_az)`` averaged after deburst, before terrain
+        correction; ``None`` keeps single-look samples. Terrain correction
+        interpolates between neighbouring samples rather than averaging every
+        sample in a pixel, so it does not stand in for multilooking. The
+        coherence is averaged in magnitude, after estimation, so the looks
+        reduce its noise but not the bias of a small ``window``.
+    """
+
+    window: tuple[_PositiveInt, _PositiveInt] = (25, 5)
+    subtract_flat_earth_phase: bool = True
+    subtract_topographic_phase: bool = True
+    multilook: tuple[_PositiveInt, _PositiveInt] | None = None
+
+
+class CoherenceConfig(CoregisteredConfig):
+    """Configuration for the coherence pipeline.
+
+    Inherits every parameter of ``CoregisteredConfig``.
 
     Parameters
     ----------
     window
         Coherence estimation window ``(n_rg, n_az)`` in single-look samples.
         This is the only control over the number of looks entering the
-        estimator. SNAP's ``squarePixel`` option, which derives the azimuth
-        window from the range window and the scene geometry, is pinned off, so
-        the window given is the window applied.
+        estimator; ``multilook`` averages the estimate afterwards. SNAP's
+        ``squarePixel`` option, which derives the azimuth window from the
+        range window and the scene geometry, is pinned off, so the window
+        given is the window applied.
     subtract_flat_earth_phase
         Remove the flat-earth phase before estimating coherence.
     subtract_topographic_phase
@@ -937,9 +1213,6 @@ class CoherenceConfig(GeocodingConfig):
         fringes. Requires SNAP 14, as above.
     """
 
-    window: tuple[_PositiveInt, _PositiveInt] = (25, 5)
-    subtract_flat_earth_phase: bool = True
-    subtract_topographic_phase: bool = True
     correct_coherence_bias: bool = False
     remove_local_phase_ramp: bool = False
 
@@ -961,16 +1234,46 @@ class CoherenceConfig(GeocodingConfig):
         return build_coherence_graph(self, snap_version=snap_version)
 
 
+class InterferogramConfig(CoregisteredConfig):
+    """Configuration for the interferogram pipeline.
+
+    Inherits every parameter of ``CoregisteredConfig``. The product holds the
+    real and imaginary parts of the interferogram and the coherence, geocoded
+    as a complex pair so that the phase is never interpolated as an angle.
+
+    The coherence band is estimated over ``window`` and equals the coherence
+    product of the same pair, window and phase removal made with the default
+    ``CoherenceConfig`` options and the same ``multilook``. Its bias
+    correction and phase-ramp removal are not available here.
+
+    ``multilook`` averages the interferogram as a complex number.
+    """
+
+    @property
+    def output_bands(self) -> list[str]:
+        """Names assigned to the output GeoTIFF bands by the SNAP client."""
+        return ["ifg_real", "ifg_imag", "coherence"]
+
+    @override
+    def to_xml(self, *, snap_version: tuple[int, ...] | None = None) -> str:
+        """Build the interferogram graph XML for this config."""
+        return build_interferogram_graph(self, snap_version=snap_version)
+
+
 __all__ = [
     "BackscatterConfig",
     "CoherenceConfig",
+    "CoregisteredConfig",
     "DEMResamplingMethod",
     "GTCConfig",
     "GeocodingConfig",
+    "InterferogramConfig",
     "RTCConfig",
     "ResamplingMethod",
     "build_backscatter_graph",
     "build_coherence_graph",
+    "build_interferogram_graph",
+    "stack_band_suffixes",
     "supports_coherence_options",
     "xml_to_mermaid",
 ]

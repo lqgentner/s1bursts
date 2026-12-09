@@ -5,10 +5,15 @@
     "grid_spacing_m": 20.0,
     "hyp3_job_type": "INSAR_ISCE_BURST",
     "hyp3_looks": "5x1",
+    "interferogram_multilook": [
+      5,
+      1
+    ],
     "java": "openjdk version \"21.0.6\" 2025-01-21 LTS",
-    "numpy": "2.5.1",
-    "python": "3.13.13",
-    "s1bursts": "0.2.1.dev26+g98c1178c9.d20260818",
+    "numpy": "2.5.5",
+    "phase_min_coherence": 0.5,
+    "python": "3.13.18",
+    "s1bursts": "0.9.1.dev33+g8faaec9d3.d20261208",
     "snap": "13.0.0"
   },
   "alps-iw1": {
@@ -25,15 +30,15 @@
       "S1_030346_IW1_20220906T171550_VV_84E1-BURST"
     ],
     "block_3x3_60m": {
-      "median_diff_hyp3_minus_ours": 0.18388,
-      "median_hyp3": 0.33487,
-      "median_ours": 0.18477,
-      "n": 438412,
-      "pearson": 0.84827,
-      "robust_scatter": 0.08659,
-      "spearman": 0.71276
+      "median_diff_hyp3_minus_ours": 0.18419,
+      "median_hyp3": 0.33602,
+      "median_ours": 0.18723,
+      "n": 463670,
+      "pearson": 0.84661,
+      "robust_scatter": 0.08734,
+      "spearman": 0.7171
     },
-    "compared_px": 4093602,
+    "compared_px": 4229001,
     "crs": "EPSG:32632",
     "description": "Aletsch: extreme relief and land cover from bare rock to forest, spanning the full coherence range within one burst",
     "full_burst_id": "015_030346_IW1",
@@ -43,122 +48,305 @@
         -1
       ],
       "correlation": {
-        "-1,-1": 0.79338,
-        "-1,-2": 0.77956,
-        "-1,-3": 0.75914,
-        "-1,0": 0.79355,
-        "-1,1": 0.77862,
-        "-1,2": 0.7557,
-        "-1,3": 0.73189,
-        "-2,-1": 0.77466,
-        "-2,-2": 0.76303,
-        "-2,-3": 0.74617,
-        "-2,0": 0.77595,
-        "-2,1": 0.7655,
-        "-2,2": 0.74731,
-        "-2,3": 0.7267,
-        "-3,-1": 0.74771,
-        "-3,-2": 0.73969,
-        "-3,-3": 0.72732,
-        "-3,0": 0.749,
-        "-3,1": 0.7427,
-        "-3,2": 0.73024,
-        "-3,3": 0.71433,
-        "0,-1": 0.79419,
-        "0,-2": 0.78116,
-        "0,-3": 0.76102,
-        "0,0": 0.7925,
-        "0,1": 0.77635,
-        "0,2": 0.75275,
-        "0,3": 0.72914,
-        "1,-1": 0.77608,
-        "1,-2": 0.76734,
-        "1,-3": 0.75167,
-        "1,0": 0.77308,
-        "1,1": 0.75896,
-        "1,2": 0.73951,
-        "1,3": 0.7192,
-        "2,-1": 0.7493,
-        "2,-2": 0.74482,
-        "2,-3": 0.73463,
-        "2,0": 0.7461,
-        "2,1": 0.73598,
-        "2,2": 0.72161,
-        "2,3": 0.70539,
-        "3,-1": 0.72443,
-        "3,-2": 0.72204,
-        "3,-3": 0.71512,
-        "3,0": 0.72182,
-        "3,1": 0.71444,
-        "3,2": 0.70348,
-        "3,3": 0.69006
+        "-1,-1": 0.79179,
+        "-1,-2": 0.77766,
+        "-1,-3": 0.75705,
+        "-1,0": 0.79202,
+        "-1,1": 0.77698,
+        "-1,2": 0.75373,
+        "-1,3": 0.7297,
+        "-2,-1": 0.77295,
+        "-2,-2": 0.7612,
+        "-2,-3": 0.74415,
+        "-2,0": 0.77428,
+        "-2,1": 0.76374,
+        "-2,2": 0.7454,
+        "-2,3": 0.72457,
+        "-3,-1": 0.74584,
+        "-3,-2": 0.73777,
+        "-3,-3": 0.72535,
+        "-3,0": 0.74712,
+        "-3,1": 0.7408,
+        "-3,2": 0.72826,
+        "-3,3": 0.71229,
+        "0,-1": 0.79252,
+        "0,-2": 0.7792,
+        "0,-3": 0.75883,
+        "0,0": 0.79106,
+        "0,1": 0.77466,
+        "0,2": 0.75074,
+        "0,3": 0.72691,
+        "1,-1": 0.77432,
+        "1,-2": 0.76533,
+        "1,-3": 0.74948,
+        "1,0": 0.77137,
+        "1,1": 0.7572,
+        "1,2": 0.73747,
+        "1,3": 0.71695,
+        "2,-1": 0.74731,
+        "2,-2": 0.7428,
+        "2,-3": 0.73247,
+        "2,0": 0.74415,
+        "2,1": 0.73401,
+        "2,2": 0.71956,
+        "2,3": 0.70313,
+        "3,-1": 0.72234,
+        "3,-2": 0.71992,
+        "3,-3": 0.71304,
+        "3,0": 0.71974,
+        "3,1": 0.71236,
+        "3,2": 0.7013,
+        "3,3": 0.68779
       },
       "max_shift_px": 3,
-      "peak_contrast": 0.03317,
+      "peak_contrast": 0.03369,
       "peak_on_boundary": false,
       "subpixel_shift_m": [
-        -9.14,
-        -12.3
+        -9.23,
+        -11.98
       ],
       "subpixel_shift_px": [
-        -0.4572,
-        -0.6148
+        -0.4614,
+        -0.5988
       ]
     },
     "hyp3_job": {
       "credit_cost": 1,
-      "job_id": "51060dd3-8395-49da-9030-59f9c6807091",
+      "job_id": "b1ded929-eef0-4e60-b8fd-013b7cec093b",
       "looks": "5x1",
       "name": "s1bursts-alps-iw1-20220825-20220906",
       "plugin": "hyp3_isce2",
       "plugin_version": "3.0.2",
       "processor": "ISCE",
       "processor_version": "2.6.5",
-      "product": "S1_030346_IW1_20220825_20220906_VV_INT20_C7D0",
-      "request_time": "2026-08-18T10:14:59+00:00"
+      "product": "S1_030346_IW1_20220825_20220906_VV_INT20_8D67",
+      "request_time": "2026-12-08T13:41:04+00:00"
     },
     "per_pixel": {
-      "median_diff_hyp3_minus_ours": 0.18592,
-      "median_hyp3": 0.34299,
-      "median_ours": 0.19139,
-      "n": 4093602,
-      "pearson": 0.7925,
-      "robust_scatter": 0.11704,
-      "spearman": 0.63656
+      "median_diff_hyp3_minus_ours": 0.18621,
+      "median_hyp3": 0.3438,
+      "median_ours": 0.19272,
+      "n": 4229001,
+      "pearson": 0.79106,
+      "robust_scatter": 0.11768,
+      "spearman": 0.63838
+    },
+    "phase": {
+      "alignment": {
+        "shape": [
+          1938,
+          4875
+        ],
+        "x_offset_px": -203,
+        "y_offset_px": -82
+      },
+      "block_scatter_rad": 0.6687,
+      "blocks": 823,
+      "circular_std_rad": 0.9933,
+      "conjugate_resultant_length": 0.0546,
+      "min_coherence": 0.5,
+      "multilook": [
+        5,
+        1
+      ],
+      "n": 706797,
+      "offset_rad": -0.1019,
+      "processing_fingerprint": "3606b99963ae",
+      "ramp_rad_per_km": [
+        -0.0122,
+        0.0029
+      ],
+      "resultant_length": 0.6106
     },
     "polarization": "VV",
-    "processing_fingerprint": "7021f4ee932a",
+    "processing_fingerprint": "7b6c5117c6f9",
     "quantiles": {
       "q10": {
-        "diff_hyp3_minus_ours": 0.1816,
-        "hyp3": 0.24628,
-        "ours": 0.06468
+        "diff_hyp3_minus_ours": 0.18145,
+        "hyp3": 0.24641,
+        "ours": 0.06496
       },
       "q25": {
-        "diff_hyp3_minus_ours": 0.17562,
-        "hyp3": 0.28167,
-        "ours": 0.10605
+        "diff_hyp3_minus_ours": 0.17535,
+        "hyp3": 0.28195,
+        "ours": 0.1066
       },
       "q50": {
-        "diff_hyp3_minus_ours": 0.1516,
-        "hyp3": 0.34299,
-        "ours": 0.19139
+        "diff_hyp3_minus_ours": 0.15108,
+        "hyp3": 0.3438,
+        "ours": 0.19272
       },
       "q75": {
-        "diff_hyp3_minus_ours": 0.18065,
-        "hyp3": 0.57662,
-        "ours": 0.39597
+        "diff_hyp3_minus_ours": 0.18475,
+        "hyp3": 0.58205,
+        "ours": 0.3973
       },
       "q90": {
-        "diff_hyp3_minus_ours": 0.29124,
-        "hyp3": 0.88102,
-        "ours": 0.58978
+        "diff_hyp3_minus_ours": 0.29283,
+        "hyp3": 0.88239,
+        "ours": 0.58956
       }
     },
     "reference_acquisition": "2022-08-25",
-    "reference_spread": 0.63474,
+    "reference_spread": 0.63597,
     "secondary_acquisition": "2022-09-06",
     "temporal_baseline_days": 12
+  },
+  "etna-iw1-092582": {
+    "asf_granules": [
+      "S1_092582_IW1_20181222T165628_VV_9881-BURST",
+      "S1_092582_IW1_20181228T165546_VV_3AF0-BURST"
+    ],
+    "crs": "EPSG:32633",
+    "description": "Etna across its eruption of 24 December 2018: fringes of the dyke intrusion on coherent lava flows, the pair of the Etna tutorial",
+    "full_burst_id": "044_092582_IW1",
+    "hyp3_job": {
+      "credit_cost": 1,
+      "job_id": "da0c239b-4141-4b04-ad15-fbbcb04e1e70",
+      "looks": "5x1",
+      "name": "s1bursts-etna-iw1-092582-20181222-20181228",
+      "plugin": "hyp3_isce2",
+      "plugin_version": "3.0.2",
+      "processor": "ISCE",
+      "processor_version": "2.6.5",
+      "product": "S1_092582_IW1_20181222_20181228_VV_INT20_0B29",
+      "request_time": "2026-12-08T13:41:08+00:00"
+    },
+    "phase": {
+      "alignment": {
+        "shape": [
+          1928,
+          4902
+        ],
+        "x_offset_px": -52,
+        "y_offset_px": -104
+      },
+      "block_scatter_rad": 0.1131,
+      "blocks": 1798,
+      "circular_std_rad": 0.4694,
+      "conjugate_resultant_length": 0.1211,
+      "min_coherence": 0.5,
+      "multilook": [
+        5,
+        1
+      ],
+      "n": 2912065,
+      "offset_rad": -0.6885,
+      "processing_fingerprint": "7d5e6640b1b8",
+      "ramp_rad_per_km": [
+        -0.0069,
+        -0.0013
+      ],
+      "resultant_length": 0.8957
+    },
+    "polarization": "VV",
+    "reference_acquisition": "2018-12-22",
+    "secondary_acquisition": "2018-12-28",
+    "temporal_baseline_days": 6
+  },
+  "etna-iw1-092583": {
+    "asf_granules": [
+      "S1_092583_IW1_20181222T165631_VV_9881-BURST",
+      "S1_092583_IW1_20181228T165549_VV_C3C9-BURST"
+    ],
+    "crs": "EPSG:32633",
+    "description": "Etna across its eruption of 24 December 2018: fringes of the dyke intrusion on coherent lava flows, the pair of the Etna tutorial",
+    "full_burst_id": "044_092583_IW1",
+    "hyp3_job": {
+      "credit_cost": 1,
+      "job_id": "b8d4ea84-2df4-49b8-975f-ea41fa20568a",
+      "looks": "5x1",
+      "name": "s1bursts-etna-iw1-092583-20181222-20181228",
+      "plugin": "hyp3_isce2",
+      "plugin_version": "3.0.2",
+      "processor": "ISCE",
+      "processor_version": "2.6.5",
+      "product": "S1_092583_IW1_20181222_20181228_VV_INT20_6C13",
+      "request_time": "2026-12-08T13:41:09+00:00"
+    },
+    "phase": {
+      "alignment": {
+        "shape": [
+          1940,
+          4831
+        ],
+        "x_offset_px": -124,
+        "y_offset_px": -94
+      },
+      "block_scatter_rad": 0.1711,
+      "blocks": 1793,
+      "circular_std_rad": 0.5078,
+      "conjugate_resultant_length": 0.0836,
+      "min_coherence": 0.5,
+      "multilook": [
+        5,
+        1
+      ],
+      "n": 2947434,
+      "offset_rad": -0.7178,
+      "processing_fingerprint": "7d5e6640b1b8",
+      "ramp_rad_per_km": [
+        0.0186,
+        0.0043
+      ],
+      "resultant_length": 0.879
+    },
+    "polarization": "VV",
+    "reference_acquisition": "2018-12-22",
+    "secondary_acquisition": "2018-12-28",
+    "temporal_baseline_days": 6
+  },
+  "etna-iw1-092584": {
+    "asf_granules": [
+      "S1_092584_IW1_20181222T165634_VV_9D76-BURST",
+      "S1_092584_IW1_20181228T165552_VV_C3C9-BURST"
+    ],
+    "crs": "EPSG:32633",
+    "description": "Etna across its eruption of 24 December 2018: fringes of the dyke intrusion on coherent lava flows, the pair of the Etna tutorial",
+    "full_burst_id": "044_092584_IW1",
+    "hyp3_job": {
+      "credit_cost": 1,
+      "job_id": "592be35b-83d6-4634-b956-5e2092a92b53",
+      "looks": "5x1",
+      "name": "s1bursts-etna-iw1-092584-20181222-20181228",
+      "plugin": "hyp3_isce2",
+      "plugin_version": "3.0.2",
+      "processor": "ISCE",
+      "processor_version": "2.6.5",
+      "product": "S1_092584_IW1_20181222_20181228_VV_INT20_BF66",
+      "request_time": "2026-12-08T13:41:11+00:00"
+    },
+    "phase": {
+      "alignment": {
+        "shape": [
+          1928,
+          4899
+        ],
+        "x_offset_px": -102,
+        "y_offset_px": -96
+      },
+      "block_scatter_rad": 0.3002,
+      "blocks": 1697,
+      "circular_std_rad": 0.6377,
+      "conjugate_resultant_length": 0.0445,
+      "min_coherence": 0.5,
+      "multilook": [
+        5,
+        1
+      ],
+      "n": 2328381,
+      "offset_rad": -0.8718,
+      "processing_fingerprint": "7d5e6640b1b8",
+      "ramp_rad_per_km": [
+        -0.0218,
+        -0.0026
+      ],
+      "resultant_length": 0.816
+    },
+    "polarization": "VV",
+    "reference_acquisition": "2018-12-22",
+    "secondary_acquisition": "2018-12-28",
+    "temporal_baseline_days": 6
   },
   "mojave-iw1": {
     "alignment": {
@@ -174,15 +362,15 @@
       "S1_151219_IW1_20230613T135230_VV_1D61-BURST"
     ],
     "block_3x3_60m": {
-      "median_diff_hyp3_minus_ours": 0.17526,
-      "median_hyp3": 0.99157,
-      "median_ours": 0.80883,
-      "n": 442203,
-      "pearson": 0.33386,
-      "robust_scatter": 0.10254,
-      "spearman": 0.50166
+      "median_diff_hyp3_minus_ours": 0.17845,
+      "median_hyp3": 0.99148,
+      "median_ours": 0.80586,
+      "n": 468894,
+      "pearson": 0.33336,
+      "robust_scatter": 0.10468,
+      "spearman": 0.50902
     },
-    "compared_px": 4136904,
+    "compared_px": 4278642,
     "crs": "EPSG:32611",
     "description": "Mojave Desert: arid and stable, holding high coherence over almost the whole burst where the two estimators must converge",
     "full_burst_id": "071_151219_IW1",
@@ -192,121 +380,184 @@
         -2
       ],
       "correlation": {
-        "-1,-1": 0.31512,
-        "-1,-2": 0.31648,
-        "-1,-3": 0.31448,
-        "-1,0": 0.31178,
-        "-1,1": 0.30819,
-        "-1,2": 0.30323,
-        "-1,3": 0.29727,
-        "-2,-1": 0.30886,
-        "-2,-2": 0.31072,
-        "-2,-3": 0.30977,
-        "-2,0": 0.3053,
-        "-2,1": 0.3018,
-        "-2,2": 0.29791,
-        "-2,3": 0.2933,
-        "-3,-1": 0.29986,
-        "-3,-2": 0.30212,
-        "-3,-3": 0.30228,
-        "-3,0": 0.29647,
+        "-1,-1": 0.31464,
+        "-1,-2": 0.31575,
+        "-1,-3": 0.31351,
+        "-1,0": 0.31146,
+        "-1,1": 0.30798,
+        "-1,2": 0.30306,
+        "-1,3": 0.29711,
+        "-2,-1": 0.30839,
+        "-2,-2": 0.31002,
+        "-2,-3": 0.30878,
+        "-2,0": 0.30503,
+        "-2,1": 0.30164,
+        "-2,2": 0.2978,
+        "-2,3": 0.29322,
+        "-3,-1": 0.29945,
+        "-3,-2": 0.30142,
+        "-3,-3": 0.30129,
+        "-3,0": 0.2963,
         "-3,1": 0.29327,
-        "-3,2": 0.29042,
-        "-3,3": 0.2872,
-        "0,-1": 0.31578,
-        "0,-2": 0.31674,
-        "0,-3": 0.31448,
-        "0,0": 0.31285,
-        "0,1": 0.30964,
-        "0,2": 0.30431,
-        "0,3": 0.29818,
-        "1,-1": 0.30958,
-        "1,-2": 0.31054,
-        "1,-3": 0.309,
-        "1,0": 0.30752,
-        "1,1": 0.30505,
-        "1,2": 0.30083,
-        "1,3": 0.29582,
-        "2,-1": 0.29939,
-        "2,-2": 0.30029,
-        "2,-3": 0.29985,
-        "2,0": 0.29799,
-        "2,1": 0.29649,
-        "2,2": 0.29403,
-        "2,3": 0.29077,
-        "3,-1": 0.28861,
-        "3,-2": 0.28952,
-        "3,-3": 0.28957,
-        "3,0": 0.28757,
-        "3,1": 0.28673,
-        "3,2": 0.28554,
-        "3,3": 0.28375
+        "-3,2": 0.29044,
+        "-3,3": 0.28727,
+        "0,-1": 0.31528,
+        "0,-2": 0.31602,
+        "0,-3": 0.31352,
+        "0,0": 0.31257,
+        "0,1": 0.30941,
+        "0,2": 0.3041,
+        "0,3": 0.29797,
+        "1,-1": 0.30912,
+        "1,-2": 0.30985,
+        "1,-3": 0.3081,
+        "1,0": 0.30723,
+        "1,1": 0.30483,
+        "1,2": 0.30059,
+        "1,3": 0.2956,
+        "2,-1": 0.29898,
+        "2,-2": 0.29973,
+        "2,-3": 0.29908,
+        "2,0": 0.29769,
+        "2,1": 0.29626,
+        "2,2": 0.29381,
+        "2,3": 0.29055,
+        "3,-1": 0.2883,
+        "3,-2": 0.28908,
+        "3,-3": 0.28898,
+        "3,0": 0.28734,
+        "3,1": 0.28652,
+        "3,2": 0.28535,
+        "3,3": 0.28358
       },
       "max_shift_px": 3,
-      "peak_contrast": 0.00226,
+      "peak_contrast": 0.0025,
       "peak_on_boundary": false,
       "subpixel_shift_m": [
-        -9.2,
-        -35.96
+        -9.16,
+        -34.57
       ],
       "subpixel_shift_px": [
-        -0.4598,
-        -1.7981
+        -0.4581,
+        -1.7284
       ]
     },
     "hyp3_job": {
       "credit_cost": 1,
-      "job_id": "5f332cbc-d4ea-4d75-8fb5-2e2f56b19367",
+      "job_id": "7e33c495-11e7-4b87-aa44-07ccdde21d77",
       "looks": "5x1",
       "name": "s1bursts-mojave-iw1-20230601-20230613",
       "plugin": "hyp3_isce2",
       "plugin_version": "3.0.2",
       "processor": "ISCE",
       "processor_version": "2.6.5",
-      "product": "S1_151219_IW1_20230601_20230613_VV_INT20_0B42",
-      "request_time": "2026-08-18T10:15:01+00:00"
+      "product": "S1_151219_IW1_20230601_20230613_VV_INT20_6B3E",
+      "request_time": "2026-12-08T13:41:06+00:00"
     },
     "per_pixel": {
-      "median_diff_hyp3_minus_ours": 0.17695,
-      "median_hyp3": 0.99217,
-      "median_ours": 0.80805,
-      "n": 4136904,
-      "pearson": 0.31285,
-      "robust_scatter": 0.10605,
-      "spearman": 0.4763
+      "median_diff_hyp3_minus_ours": 0.17886,
+      "median_hyp3": 0.99212,
+      "median_ours": 0.80621,
+      "n": 4278642,
+      "pearson": 0.31257,
+      "robust_scatter": 0.10737,
+      "spearman": 0.48064
+    },
+    "phase": {
+      "alignment": {
+        "shape": [
+          1880,
+          4644
+        ],
+        "x_offset_px": -516,
+        "y_offset_px": -94
+      },
+      "block_scatter_rad": 0.1297,
+      "blocks": 1819,
+      "circular_std_rad": 0.3716,
+      "conjugate_resultant_length": 0.4068,
+      "min_coherence": 0.5,
+      "multilook": [
+        5,
+        1
+      ],
+      "n": 4096811,
+      "offset_rad": -0.0568,
+      "processing_fingerprint": "aef2047cfb09",
+      "ramp_rad_per_km": [
+        0.0083,
+        -0.0021
+      ],
+      "resultant_length": 0.9333
     },
     "polarization": "VV",
-    "processing_fingerprint": "f9781e50fe07",
+    "processing_fingerprint": "88f4e69fc6a4",
     "quantiles": {
       "q10": {
-        "diff_hyp3_minus_ours": 0.36041,
-        "hyp3": 0.94408,
-        "ours": 0.58368
+        "diff_hyp3_minus_ours": 0.36459,
+        "hyp3": 0.94443,
+        "ours": 0.57984
       },
       "q25": {
-        "diff_hyp3_minus_ours": 0.26974,
-        "hyp3": 0.98021,
-        "ours": 0.71047
+        "diff_hyp3_minus_ours": 0.27263,
+        "hyp3": 0.98016,
+        "ours": 0.70752
       },
       "q50": {
-        "diff_hyp3_minus_ours": 0.18412,
-        "hyp3": 0.99217,
-        "ours": 0.80805
+        "diff_hyp3_minus_ours": 0.18591,
+        "hyp3": 0.99212,
+        "ours": 0.80621
       },
       "q75": {
-        "diff_hyp3_minus_ours": 0.12679,
-        "hyp3": 0.99635,
-        "ours": 0.86956
+        "diff_hyp3_minus_ours": 0.12777,
+        "hyp3": 0.99632,
+        "ours": 0.86855
       },
       "q90": {
-        "diff_hyp3_minus_ours": 0.09266,
-        "hyp3": 0.99803,
-        "ours": 0.90538
+        "diff_hyp3_minus_ours": 0.09324,
+        "hyp3": 0.99802,
+        "ours": 0.90478
       }
     },
     "reference_acquisition": "2023-06-01",
-    "reference_spread": 0.05395,
+    "reference_spread": 0.05359,
     "secondary_acquisition": "2023-06-13",
     "temporal_baseline_days": 12
+  },
+  "seams": {
+    "etna-iw1-092582+092583": {
+      "bursts": [
+        "044_092582_IW1",
+        "044_092583_IW1"
+      ],
+      "hyp3": {
+        "n": 139855,
+        "resultant_length": 0.9269,
+        "step_rad": -0.3024
+      },
+      "ours": {
+        "n": 139855,
+        "resultant_length": 0.8817,
+        "step_rad": -0.3566
+      },
+      "overlap_px": 340499
+    },
+    "etna-iw1-092583+092584": {
+      "bursts": [
+        "044_092583_IW1",
+        "044_092584_IW1"
+      ],
+      "hyp3": {
+        "n": 171915,
+        "resultant_length": 0.9241,
+        "step_rad": -0.6036
+      },
+      "ours": {
+        "n": 171915,
+        "resultant_length": 0.8774,
+        "step_rad": -0.4731
+      },
+      "overlap_px": 342780
+    }
   }
 }

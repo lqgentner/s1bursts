@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from freezebase.raster import build_rasterio_profile, rasterio_open, write_cog
 import numpy as np
 from pandas import Timestamp
-from rasterio.windows import from_bounds
 
 from s1bursts import _mosaic, product_tags
 from s1bursts.errors import (
@@ -60,11 +59,9 @@ from s1bursts.time_range import TimeRange, calendar_day
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Sequence
-    from pathlib import Path
 
     from freezebase.mgrs import MGRSGeoBox
     from numpy.typing import NDArray
-    from upath import UPath
 
     from s1bursts.filemanager import FileManager
     from s1bursts.product_tags import RasterMetadata
@@ -99,9 +96,6 @@ class _PassObservations:
 
 
 _DEFAULT_PROFILE_KEY = "default"
-
-# Largest sub-pixel offset, in pixels, still read as grid-aligned.
-_ALIGNMENT_TOLERANCE = 1e-3
 
 
 def _split_profiles(
@@ -208,6 +202,21 @@ def _agreed_tags(
     if snap_version is not None:
         agreed[_SNAP_VERSION_KEY] = snap_version
     return agreed
+
+
+def _check_product_type(products: Sequence[object], expected: type, name: str) -> None:
+    """Raise TypeError unless every product is exactly an ``expected``.
+
+    Each product type is read and named in its own way, so another one would
+    be composited under the wrong name from the wrong band.
+    """
+    for product in products:
+        if type(product) is not expected:
+            msg = (
+                f"`{name}` must hold {expected.__name__} objects only, "
+                f"received a {type(product).__name__}."
+            )
+            raise TypeError(msg)
 
 
 def _check_existing_composite(
@@ -374,7 +383,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not an ``RTCProduct``, or ``time_range`` is not a
+            ``TimeRange``.
         ValueError
             If ``rtc_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, or an input lies
@@ -403,6 +413,7 @@ class ResolutionWeighter:
         if not rtc_products:
             msg = "rtc_products must not be empty."
             raise ValueError(msg)
+        _check_product_type(rtc_products, RTCProduct, "rtc_products")
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(rtc_products)
@@ -567,7 +578,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If a coherence input is not a ``CoherenceProduct``, an RTC input
+            is not an ``RTCProduct``, or ``time_range`` is not a ``TimeRange``.
         ValueError
             If ``coh_products`` or ``rtc_products`` is empty, ``aggregation``
             is neither ``"mean"``, ``"median"`` nor a quantile level in
@@ -608,6 +620,8 @@ class ResolutionWeighter:
         if not rtc_products:
             msg = "rtc_products must not be empty."
             raise ValueError(msg)
+        _check_product_type(coh_products, CoherenceProduct, "coh_products")
+        _check_product_type(rtc_products, RTCProduct, "rtc_products")
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(coh_products)
@@ -764,7 +778,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not an ``RTCProduct``, or ``time_range`` is not a
+            ``TimeRange``.
         ValueError
             If ``rtc_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, or an input lies
@@ -795,6 +810,7 @@ class ResolutionWeighter:
             rtc_products,
             geobox,
             name="rtc_products",
+            product_cls=RTCProduct,
             composite_cls=RTCPassComposite,
             metadata_fn=product_tags.rtc_pass_metadata,
             aggregation=aggregation,
@@ -872,7 +888,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not a ``GTCProduct``, or ``time_range`` is not a
+            ``TimeRange``.
         ValueError
             If ``gtc_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, or an input lies
@@ -903,6 +920,7 @@ class ResolutionWeighter:
             gtc_products,
             geobox,
             name="gtc_products",
+            product_cls=GTCProduct,
             composite_cls=GTCPassComposite,
             metadata_fn=product_tags.gtc_pass_metadata,
             aggregation=aggregation,
@@ -918,6 +936,7 @@ class ResolutionWeighter:
         geobox: MGRSGeoBox,
         *,
         name: str,
+        product_cls: type[RTCProduct | GTCProduct],
         composite_cls: type[C],
         metadata_fn: Callable[..., RasterMetadata],
         aggregation: Literal["mean", "median"] | float,
@@ -931,6 +950,7 @@ class ResolutionWeighter:
         if not inputs:
             msg = f"{name} must not be empty."
             raise ValueError(msg)
+        _check_product_type(inputs, product_cls, name)
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(inputs)
@@ -1060,7 +1080,7 @@ class ResolutionWeighter:
         if not result:
             msg = f"no input observation has a valid pixel in cell {geobox.mgrs_code}"
             raise EmptyCompositeError(msg)
-        # Sorted, as before the existing directions were checked first.
+        # Sorted by direction, whatever order they were built in.
         return dict(sorted(result.items()))
 
     def _source_tags_by_pass(
@@ -1200,7 +1220,8 @@ class ResolutionWeighter:
         Raises
         ------
         TypeError
-            If ``time_range`` is not a ``TimeRange``.
+            If an input is not a ``CoherenceProduct``, or ``time_range`` is
+            not a ``TimeRange``.
         ValueError
             If ``coh_products`` is empty, ``aggregation`` is neither ``"mean"``,
             ``"median"`` nor a quantile level in ``(0, 1)``, an input lies
@@ -1234,6 +1255,7 @@ class ResolutionWeighter:
         if not coh_products:
             msg = "coh_products must not be empty."
             raise ValueError(msg)
+        _check_product_type(coh_products, CoherenceProduct, "coh_products")
         self._check_aggregation(aggregation)
 
         polarization = self._check_polarization(coh_products)
@@ -1348,51 +1370,12 @@ class ResolutionWeighter:
             msg = f"product file not found: {path}"
             raise CompositeInputError(msg)
         try:
-            return product, self._read_window(path, geobox, band, margin)
+            return product, _mosaic.read_on_grid(
+                path, geobox.crs, geobox.resolution.x, geobox.boundingbox, band, margin
+            )
         except OSError as err:
             msg = f"cannot read '{path.name}': {err}"
             raise CompositeInputError(msg) from err
-
-    @staticmethod
-    def _read_window(
-        path: Path | UPath,
-        geobox: MGRSGeoBox,
-        band: int,
-        margin: int = 0,
-    ) -> NDArray[np.float32]:
-        """Read one band of ``path`` on the grid of ``geobox`` widened by ``margin`` pixels."""
-        left, bottom, right, top = geobox.boundingbox
-        pad_x = margin * geobox.resolution.x
-        pad_y = margin * abs(geobox.resolution.y)
-        with rasterio_open(path) as src:
-            if src.crs != geobox.crs:
-                msg = (
-                    f"'{path.name}' is in {src.crs}, but the target grid is "
-                    f"{geobox.crs}; reproject it or compose onto its own grid."
-                )
-                raise InconsistentInputsError(msg)
-            if src.res != (geobox.resolution.x, abs(geobox.resolution.y)):
-                msg = (
-                    f"'{path.name}' has {src.res[0]} m pixels, but the target grid has "
-                    f"{geobox.resolution.x} m; all inputs must share the output grid."
-                )
-                raise InconsistentInputsError(msg)
-            win = from_bounds(
-                left - pad_x, bottom - pad_y, right + pad_x, top + pad_y, transform=src.transform
-            )
-            # Rounding the window would silently shift an input whose pixel
-            # corners do not coincide with the target grid's.
-            offsets = (win.col_off, win.row_off)
-            if any(abs(o - round(o)) > _ALIGNMENT_TOLERANCE for o in offsets):
-                msg = (
-                    f"'{path.name}' is offset from the target grid by a fraction of a "
-                    f"pixel ({offsets[0]:.3f}, {offsets[1]:.3f}); all inputs must share "
-                    "the output grid."
-                )
-                raise InconsistentInputsError(msg)
-            win = win.round_lengths().round_offsets()
-            data = src.read(band, window=win, boundless=True, fill_value=np.nan)
-        return data.astype(np.float32)
 
     def _remove(self, product: CompositeProduct) -> None:
         """Delete every layer file of ``product``'s identity, so no earlier composite remains."""

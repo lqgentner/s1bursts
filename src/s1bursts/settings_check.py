@@ -27,11 +27,12 @@ from s1bursts.product_tags import (
     _burst_settings,
     _composite_settings,
     _software_version,
+    _stitch_settings,
 )
 from s1bursts.summary import OkResult
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from affine import Affine
@@ -43,11 +44,12 @@ if TYPE_CHECKING:
     from s1bursts.product import (
         CoherenceProduct,
         GTCProduct,
+        InterferogramProduct,
         MGRSTileProduct,
         RTCProduct,
     )
     from s1bursts.product_tags import Aggregation
-    from s1bursts.snap_graph import BackscatterConfig, CoherenceConfig
+    from s1bursts.snap_graph import BackscatterConfig, CoherenceConfig, InterferogramConfig
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,8 @@ _ARGUMENTS = {
     "SHAPE": "geobox",
     "BACKSCATTER_SCALING": "decibel, now removed",
     "CQM_SCALING": "cqm_decibel, now removed",
+    "STITCHED_BURSTS": "products",
+    "BURST_EDGE_TRIM_PX": "burst_edge_trim",
 }
 
 
@@ -118,8 +122,8 @@ def _mismatch(path: Path | UPath, differences: _Differences) -> ProductSettingsM
 
 def _check_burst_product(
     path: Path | UPath,
-    product: RTCProduct | GTCProduct | CoherenceProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    product: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None,
 ) -> None:
@@ -146,11 +150,11 @@ def _check_burst_product(
         raise _mismatch(path, differences)
 
 
-def _skip_existing[P: RTCProduct | GTCProduct | CoherenceProduct](
+def _skip_existing[P: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct](
     file_manager: FileManager,
     source: object,
     product: P,
-    config: BackscatterConfig | CoherenceConfig,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None,
 ) -> OkResult[P] | None:
@@ -244,3 +248,38 @@ def _check_composite(
         if differences:
             raise _mismatch(paths[layer], differences)
     return measurement
+
+
+def _check_stitched(
+    path: Path | UPath,
+    bursts: Sequence[InterferogramProduct],
+    *,
+    burst_edge_trim: bool,
+) -> None:
+    """Check an existing stitched interferogram against the bursts and trim requested.
+
+    Its name states the orbit and pair but not its extent, so the bursts it
+    joins are compared like a setting. As for a composite, nothing inherited
+    is compared and no input is read: the width ``burst_edge_trim`` asks for
+    is derived from the setting tags the file inherited. Raises
+    ``ProductSettingsMismatchError`` if it records other bursts or another
+    trim, or neither, ``ValueError`` if the width cannot be derived, and the
+    read error if the file cannot be read.
+    """
+    header = _read_header(path)
+    trim_px = 0
+    if burst_edge_trim:
+        try:
+            trim_px = auto_edge_trim_px(
+                header.tags, coherence=True, grid_spacing=header.transform.a
+            )
+        except KeyError as err:
+            msg = (
+                f"the existing stitched interferogram '{path.name}' does not record "
+                f"{err.args[0]}, which the burst edge trim is derived from; pass "
+                "burst_edge_trim=False"
+            )
+            raise ValueError(msg) from err
+    differences = _tag_differences(header.tags, _stitch_settings(bursts, trim_px))
+    if differences:
+        raise _mismatch(path, differences)

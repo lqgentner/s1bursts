@@ -21,18 +21,18 @@ from s1bursts.errors import (
     ProductSettingsMismatchError,
     S1BurstsError,
 )
-from s1bursts.product import CoherenceProduct, GTCProduct, RTCProduct
+from s1bursts.product import CoherenceProduct, GTCProduct, InterferogramProduct, RTCProduct
 from s1bursts.product_tags import _SETTING_TAGS
 from s1bursts.settings_check import _check_burst_product
-from s1bursts.snap_graph import CoherenceConfig, GTCConfig, RTCConfig
+from s1bursts.snap_graph import CoherenceConfig, GTCConfig, InterferogramConfig, RTCConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from s1bursts.snap_graph import BackscatterConfig
 
-type _BurstProduct = RTCProduct | GTCProduct | CoherenceProduct
-type _ConfigClass = type[RTCConfig | GTCConfig | CoherenceConfig]
+type _BurstProduct = RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct
+type _ConfigClass = type[RTCConfig | GTCConfig | CoherenceConfig | InterferogramConfig]
 
 _UTM32 = CRS.from_epsg(32632)
 _SNAP_14 = (14, 0, 0)
@@ -75,6 +75,19 @@ def _coherence() -> CoherenceProduct:
     )
 
 
+def _interferogram() -> InterferogramProduct:
+    return InterferogramProduct(
+        burst_id=30346,
+        sub_swath="IW1",
+        crs=_UTM32,
+        date_primary=Timestamp("2022-01-05"),
+        date_secondary=Timestamp("2022-01-17"),
+        polarization="VV",
+        pass_direction="Ascending",
+        _rel_orbit_number=66,
+    )
+
+
 def _write(path: Path, tags: dict[str, str] | None) -> Path:
     """Write a one-pixel GeoTIFF carrying ``tags``."""
     with rasterio.open(
@@ -97,7 +110,7 @@ def _write(path: Path, tags: dict[str, str] | None) -> Path:
 def _made_with(
     tmp_path: Path,
     product: _BurstProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     snap_version: tuple[int, ...] | None = _SNAP_14,
 ) -> Path:
     """Write the file ``config`` would have produced, tags included."""
@@ -108,7 +121,7 @@ def _made_with(
 def _check(
     path: Path,
     product: _BurstProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     snap_version: tuple[int, ...] | None = _SNAP_14,
 ) -> None:
     _check_burst_product(path, product, config, snap_version=snap_version)
@@ -144,6 +157,7 @@ _CONFIGS: list[tuple[_ConfigClass, Callable[[], _BurstProduct]]] = [
     (RTCConfig, _rtc),
     (GTCConfig, _gtc),
     (CoherenceConfig, _coherence),
+    (InterferogramConfig, _interferogram),
 ]
 
 

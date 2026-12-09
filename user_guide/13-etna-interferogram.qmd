@@ -1,0 +1,168 @@
+---
+title: "Interferogram of the 2018 Etna eruption"
+guide-section: "Tutorials"
+freeze: true
+---
+
+# Interferogram of the 2018 Etna eruption
+
+This tutorial creates an interferogram of Mount Etna across its eruption of
+December 24, 2018 (Bonforte et al., 2019)[^bonforte]. Sentinel-1 imaged
+the volcano two days before the eruption and four days after it, so the
+phase difference between the two acquisitions records how far the ground moved.
+
+::: {.callout-note}
+- Interferograms are experimental in s1bursts.
+- The phase is wrapped. s1bursts doesn't unwrap it.
+- The phase can step by a few tenths of a radian between neighboring bursts.
+  Each burst is aligned with its pair from the orbits alone, and what that
+  leaves misaligned shows as a step where two bursts overlap. ASF's HyP3 burst
+  interferograms step by as much.
+:::
+
+```{python}
+#| include: false
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+root = next(p for p in (Path.cwd(), *Path.cwd().parents) if (p / "pyproject.toml").exists())
+load_dotenv(root / ".env")
+(root / "cache/docs").mkdir(parents=True, exist_ok=True)
+os.chdir(root / "cache/docs")
+```
+
+## Find the pair
+
+The search takes the VV bursts of ascending orbit 44 that cover the volcano.
+In 2018 two Sentinel-1 satellites operated, so the same orbit repeats every
+6 days:
+
+```{python}
+from shapely.geometry import box
+from s1bursts import (
+    BurstCatalog, BurstProcessor, FileManager, InterferogramConfig, SearchQuery,
+    TimeRange, stitch_interferograms,
+)
+
+fm = FileManager("data/etna")
+catalog = BurstCatalog(fm)
+volcano = box(14.85, 37.62, 15.15, 37.88)  # lon/lat bounds
+bursts = catalog.search(SearchQuery(
+    time_range=TimeRange("2018-12-22", "2018-12-28"),
+    intersects=volcano, rel_orbit_number=44, polarization="VV",
+))
+pairs = bursts.find_pairs(baseline=6)
+pairs.df[["burst_id", "sub_swath", "date_1", "date_2"]]
+```
+
+The volcano spans two sub-swaths, so each date consists of six bursts.
+
+## Process the interferograms
+
+`create_interferograms()` coregisters the two acquisitions of each pair,
+multiplies one with the complex conjugate of the other, and removes the phase
+that the viewing geometry and the topography cause. The phase of ground
+movement, the atmosphere and noise remains. Multilooking (averaging) 10 by 2
+samples before geocoding reduces the noise.
+
+```{python}
+#| output: false
+catalog.download(pairs).raise_on_failure()
+processor = BurstProcessor(fm)
+config = InterferogramConfig(multilook=(10, 2), grid_spacing=20)
+interferograms = processor.create_interferograms(
+    pairs, crs="auto", config=config,
+).raise_on_failure().products
+```
+
+Each product contains the real and imaginary part of one burst's interferogram
+and its coherence.
+
+## Stitch the bursts
+
+`stitch_interferograms()` joins the six bursts into one raster. It removes the
+degraded edge of each burst and cuts every overlap along its midline, as the
+[composites](compositing.qmd) do. Unlike a composite, the raster keeps the grid
+of the bursts and isn't averaged with other dates.
+
+```{python}
+(stitched,) = stitch_interferograms(interferograms, fm)
+print(fm.get_product_path(stitched).name)
+with fm.open(stitched) as src:
+    print(src.descriptions, src.units, src.shape)
+```
+
+Its two bands are the wrapped phase in radians and the coherence.
+
+## Look at the fringes
+
+```{python}
+#| fig-cap: "Wrapped phase (left) and coherence (right) of 22 to 28 December 2018 over Mount Etna, from ascending orbit 44. Phase is shown where coherence exceeds 0.3. The triangle marks the summit."
+import matplotlib.pyplot as plt
+import numpy as np
+from rasterio.warp import transform, transform_bounds
+from rasterio.windows import from_bounds
+
+view = (14.78, 37.55, 15.25, 37.92)  # lon/lat bounds of the map
+with fm.open(stitched) as src:
+    left, bottom, right, top = transform_bounds("EPSG:4326", src.crs, *view)
+    window = from_bounds(left, bottom, right, top, src.transform)
+    phase, coherence = src.read(window=window, boundless=True, fill_value=np.nan)
+    (summit_x,), (summit_y,) = transform("EPSG:4326", src.crs, [14.995], [37.751])
+
+extent = [v / 1000 for v in (left, right, bottom, top)]
+fig, axes = plt.subplots(1, 2, figsize=(7.8, 3.9), sharey=True, layout="constrained")
+panels = [
+    (np.where(coherence > 0.3, phase, np.nan), "twilight", (-np.pi, np.pi), "Phase (rad)"),
+    (coherence, "magma", (0, 1), "Coherence"),
+]
+for ax, (values, cmap, (vmin, vmax), label) in zip(axes, panels):
+    image = ax.imshow(values, extent=extent, cmap=cmap, vmin=vmin, vmax=vmax,
+                      interpolation="nearest")
+    ax.plot(summit_x / 1000, summit_y / 1000, "^", color="lightgreen")
+    ax.set(xlabel="Easting (km)")
+    fig.colorbar(image, ax=ax, location="bottom", shrink=0.8, label=label)
+axes[0].set_ylabel("Northing (km)")
+plt.show()
+```
+
+## Interpret the result
+
+Each fringe, one full cycle of the colors, is a change of half a radar
+wavelength in the distance between the ground and the satellite: 2.8 cm for
+Sentinel-1. The phase only shows the movement along the line of sight, here
+that of an ascending pass, which looks east and steeply down.
+
+Fringes surround the summit on every side, in two lobes that meet along a
+north-south line through the summit, where the magma intruded. Several fringes
+follow each other on either flank, so the flanks moved by tens of centimeters
+within the six days. The phase changes in opposite directions on the two
+flanks: they moved apart, one towards the satellite and one away from it.
+
+At the summit itself the phase is missing. Coherence is low there, likely
+because snow, ash and fresh lava changed the surface between the two dates.
+The recent lava flows on the flanks, without vegetation, are the most coherent
+ground.
+
+[^bonforte]: Bonforte, A., Guglielmino, F., & Puglisi, G. (2019). Large dyke
+    intrusion and small eruption: The December 24, 2018 Mt. Etna eruption
+    imaged by Sentinel-1 data. *Terra Nova*, 31(4), 405–412.
+    <https://doi.org/10.1111/ter.12403>
+
+```{python}
+#| echo: false
+#| output: asis
+from datetime import date
+from importlib.metadata import version
+
+from s1bursts import SNAPConfig
+
+snap_version = ".".join(map(str, SNAPConfig().resolved_snap_version))
+print(
+    '::: {.callout-note collapse="true"}\n## Run details\n\n'
+    f"Run on {date.today():%d %B %Y} with s1bursts {version('s1bursts')} and "
+    f"ESA SNAP {snap_version}. Contains modified Copernicus Sentinel data (2018).\n:::"
+)
+```

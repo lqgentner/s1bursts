@@ -56,23 +56,27 @@ from s1bursts.product import (
     CohPassComposite,
     GTCPassComposite,
     GTCProduct,
+    InterferogramProduct,
     Layer,
     RTCLRWComposite,
     RTCPassComposite,
     RTCProduct,
+    StitchedInterferogram,
     _layer_product_type,
 )
 from s1bursts.snap_graph import (
     BackscatterConfig,
     CoherenceConfig,
+    CoregisteredConfig,
     GeocodingConfig,
     GTCConfig,
+    InterferogramConfig,
     RTCConfig,
     _coherence_option_values,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
     from numpy.typing import NDArray
     from pandas import Timestamp
@@ -126,7 +130,8 @@ Written rather than left out, so that a reader can tell a field that was
 considered and came back empty from one this package never wrote.
 """
 
-# The tags that record each field of RTCConfig, GTCConfig and CoherenceConfig.
+# The tags that record each field of RTCConfig, GTCConfig, CoherenceConfig and
+# InterferogramConfig.
 # `dem_name` is recorded through DEM, and `standard_grid_origin` is derived
 # from `grid_spacing`. A tag a product does not write, such as the coherence
 # window of an RTC product or the no-data value of a built-in DEM, compares as
@@ -528,6 +533,8 @@ def coh_lrw_metadata(
         Tags, band description and unit for the composite.
     """
     tags = {
+        # This package's own term: coherence composites fall between CEOS-ARD
+        # [InSAR] 3.8 and Composite Backscatter, and neither names them.
         **_tile(product, family="Composite Coherence", acquisitions=acquisitions),
         "MEASUREMENT_TYPE": "Coherence",
         "TEMPORAL_BASELINE_DAYS": str(product.baseline_days),
@@ -946,6 +953,38 @@ def backscatter_metadata(
     )
 
 
+def _pair_tags(
+    product: CoherenceProduct | InterferogramProduct,
+    config: CoregisteredConfig,
+    *,
+    snap_version: tuple[int, ...] | None,
+    bias_corrected: str,
+    phase_ramp_removed: str,
+) -> dict[str, str]:
+    """Tags of a pair product whose coherence was estimated with ``config``."""
+    win_rg, win_az = config.window
+    tags = {
+        **_burst(product, config=config, snap_version=snap_version),
+        "MEASUREMENT_TYPE": "Coherence",
+        "POLARIZATION": product.polarization,
+        "DATE_PRIMARY": _date(product.date_primary),
+        "DATE_SECONDARY": _date(product.date_secondary),
+        "TEMPORAL_BASELINE_DAYS": str(product.baseline_days),
+        "PHASE_QUALITY_METHOD": _PHASE_QUALITY_METHOD,
+        "PHASE_QUALITY_REFERENCE": _PHASE_QUALITY_REFERENCE,
+        "COHERENCE_WINDOW_RANGE": str(win_rg),
+        "COHERENCE_WINDOW_AZIMUTH": str(win_az),
+        "COHERENCE_WEIGHTING_SHAPE": _COHERENCE_WEIGHTING_SHAPE,
+        "FLAT_EARTH_PHASE_REMOVED": _flag(config.subtract_flat_earth_phase),
+        "TOPOGRAPHIC_PHASE_REMOVED": _flag(config.subtract_topographic_phase),
+        "COHERENCE_BIAS_CORRECTED": bias_corrected,
+        "LOCAL_PHASE_RAMP_REMOVED": phase_ramp_removed,
+    }
+    if config.multilook is not None:
+        tags["MULTILOOK_RANGE"], tags["MULTILOOK_AZIMUTH"] = map(str, config.multilook)
+    return tags
+
+
 def coherence_metadata(
     product: CoherenceProduct,
     config: CoherenceConfig,
@@ -981,30 +1020,19 @@ def coherence_metadata(
         If ``config`` enables an option of SNAP 14 but ``snap_version`` is
         older or unknown, as building its graph does.
     """
-    win_rg, win_az = config.window
     # An option the graph leaves out is off under an older SNAP, which lacks it.
     no_option = UNKNOWN if snap_version is None else "false"
-    correct_bias, remove_ramp = (
+    bias_corrected, phase_ramp_removed = (
         no_option if value is None else _flag(value)
         for value in _coherence_option_values(config, snap_version)
     )
-    tags = {
-        **_burst(product, config=config, snap_version=snap_version),
-        "MEASUREMENT_TYPE": "Coherence",
-        "POLARIZATION": product.polarization,
-        "DATE_PRIMARY": _date(product.date_primary),
-        "DATE_SECONDARY": _date(product.date_secondary),
-        "TEMPORAL_BASELINE_DAYS": str(product.baseline_days),
-        "PHASE_QUALITY_METHOD": _PHASE_QUALITY_METHOD,
-        "PHASE_QUALITY_REFERENCE": _PHASE_QUALITY_REFERENCE,
-        "COHERENCE_WINDOW_RANGE": str(win_rg),
-        "COHERENCE_WINDOW_AZIMUTH": str(win_az),
-        "COHERENCE_WEIGHTING_SHAPE": _COHERENCE_WEIGHTING_SHAPE,
-        "FLAT_EARTH_PHASE_REMOVED": _flag(config.subtract_flat_earth_phase),
-        "TOPOGRAPHIC_PHASE_REMOVED": _flag(config.subtract_topographic_phase),
-        "COHERENCE_BIAS_CORRECTED": correct_bias,
-        "LOCAL_PHASE_RAMP_REMOVED": remove_ramp,
-    }
+    tags = _pair_tags(
+        product,
+        config,
+        snap_version=snap_version,
+        bias_corrected=bias_corrected,
+        phase_ramp_removed=phase_ramp_removed,
+    )
     return RasterMetadata(
         tags=tags,
         band_names=list(config.output_bands),
@@ -1013,9 +1041,135 @@ def coherence_metadata(
     )
 
 
+def interferogram_metadata(
+    product: InterferogramProduct,
+    config: InterferogramConfig,
+    *,
+    snap_version: tuple[int, ...] | None = None,
+) -> RasterMetadata:
+    """Metadata for a per-burst interferogram product.
+
+    Parameters
+    ----------
+    product
+        The product being written.
+    config
+        Configuration the graph was built from.
+    snap_version
+        Version of the SNAP installation that ran the graph, from
+        ``s1bursts.snap_client.snap_version``. Written as ``N/A`` when unknown.
+
+    Returns
+    -------
+    RasterMetadata
+        Tags, band descriptions and units for the product.
+    """
+    tags = {
+        # The Interferogram operator has neither option, under any SNAP version.
+        **_pair_tags(
+            product,
+            config,
+            snap_version=snap_version,
+            bias_corrected="false",
+            phase_ramp_removed="false",
+        ),
+        "MEASUREMENT_TYPE": "Interferogram",
+    }
+    # The complex parts are not a power quantity on their own, so no band has a unit.
+    return RasterMetadata(
+        tags=tags,
+        band_names=list(config.output_bands),
+        units=["" for _ in config.output_bands],
+        band_tags=[{"LAYER_NAME": name} for name in config.output_bands],
+    )
+
+
+_STITCHED_BANDS = ("phase", "coherence")
+_STITCHED_UNITS = ("rad", "")
+
+
+def _stitch_settings(
+    bursts: Sequence[InterferogramProduct], burst_edge_trim_px: int
+) -> dict[str, str]:
+    """Return the tags that record which bursts a stitched interferogram joins, and how.
+
+    Its name holds neither, so the skip check compares these.
+    """
+    listed = sorted((p.burst_id, p.sub_swath) for p in bursts)
+    return {
+        "STITCHED_BURSTS": ",".join(f"{burst_id}_{sub_swath}" for burst_id, sub_swath in listed),
+        "BURST_EDGE_TRIM_PX": str(burst_edge_trim_px),
+    }
+
+
+def stitched_interferogram_metadata(
+    product: StitchedInterferogram,
+    *,
+    bursts: Sequence[InterferogramProduct],
+    burst_edge_trim_px: int,
+    source_tags: Mapping[str, str] | None = None,
+    perpendicular_baseline_m: float | None = None,
+) -> RasterMetadata:
+    """Metadata for the stitched interferogram of one orbit and pair.
+
+    Parameters
+    ----------
+    product
+        The product being written.
+    bursts
+        The per-burst interferograms it is stitched from.
+    burst_edge_trim_px
+        Pixels dropped along each burst's data edge before stitching.
+    source_tags
+        The tags the per-burst inputs agree on.
+    perpendicular_baseline_m
+        Mean perpendicular baseline of the bursts in metres, left out when
+        unknown.
+
+    Returns
+    -------
+    RasterMetadata
+        Tags, band descriptions and units for the product.
+    """
+    tags = {
+        "METADATA_VOCABULARY": METADATA_VOCABULARY,
+        **_pipeline(),
+        "PRODUCT_TYPE": product.product_type,
+        "PRODUCT_LEVEL": _LEVEL_COMPOSITE,
+        "SOURCE_DATA_PRODUCT_LEVEL": _LEVEL_BURST,
+        "RELATIVE_ORBIT_NUMBER": str(product.rel_orbit_number),
+        "PASS_DIRECTION": product.pass_direction,
+        "LOOK_DIRECTION": "right",
+        "POLARIZATION": product.polarization,
+        "DATE_PRIMARY": _date(product.date_primary),
+        "DATE_SECONDARY": _date(product.date_secondary),
+        "TEMPORAL_BASELINE_DAYS": str(product.baseline_days),
+        "PIXEL_COORDINATE_CONVENTION": _PIXEL_CONVENTION,
+        "MEASUREMENT_TYPE": "Wrapped interferogram",
+        "STITCH_METHOD": "midline of each burst overlap, not averaged",
+        **_stitch_settings(bursts, burst_edge_trim_px),
+        **_inherited(
+            source_tags,
+            (*_INHERITED_KEYS, *_COHERENCE_INPUT_KEYS),
+            required=_INPUT_KEYS,
+        ),
+    }
+    if perpendicular_baseline_m is not None:
+        tags["PERPENDICULAR_BASELINE"] = f"{perpendicular_baseline_m:.1f} m"
+        tags["PERPENDICULAR_BASELINE_SIGN"] = (
+            "positive when the secondary orbit lies above the primary's line of sight"
+        )
+    return RasterMetadata(
+        tags=tags,
+        band_names=list(_STITCHED_BANDS),
+        units=list(_STITCHED_UNITS),
+        band_tags=[{"LAYER_NAME": name} for name in _STITCHED_BANDS],
+    )
+
+
 def burst_metadata(
-    product: RTCProduct | GTCProduct | CoherenceProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    product: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None = None,
 ) -> RasterMetadata:
@@ -1044,6 +1198,8 @@ def burst_metadata(
     match product, config:
         case (RTCProduct(), RTCConfig()) | (GTCProduct(), GTCConfig()):
             return backscatter_metadata(product, config, snap_version=snap_version)
+        case InterferogramProduct(), InterferogramConfig():
+            return interferogram_metadata(product, config, snap_version=snap_version)
         case CoherenceProduct(), CoherenceConfig():
             return coherence_metadata(product, config, snap_version=snap_version)
         case _:
@@ -1054,8 +1210,8 @@ def burst_metadata(
 
 
 def _burst_settings(
-    product: RTCProduct | GTCProduct | CoherenceProduct,
-    config: BackscatterConfig | CoherenceConfig,
+    product: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct,
+    config: BackscatterConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None,
 ) -> dict[str, str | None]:
@@ -1100,7 +1256,9 @@ __all__ = [
     "coherence_metadata",
     "coherence_statistics",
     "gtc_pass_metadata",
+    "interferogram_metadata",
     "qa_metadata",
     "rtc_lrw_metadata",
     "rtc_pass_metadata",
+    "stitched_interferogram_metadata",
 ]

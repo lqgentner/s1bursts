@@ -27,6 +27,7 @@ import rasterio
 from rasterio.errors import RasterioError
 
 from s1bursts import product_tags
+from s1bursts.burst import Burst
 from s1bursts.config import get_settings, warn_if_tmpdir_unusable
 from s1bursts.errors import (
     BurstError,
@@ -39,10 +40,17 @@ from s1bursts.product import (
     CoherenceProduct,
     CRSInput,
     GTCProduct,
+    InterferogramProduct,
     RTCProduct,
 )
 from s1bursts.settings_check import _skip_existing
-from s1bursts.snap_graph import NODATA_SENTINEL, GTCConfig, RTCConfig
+from s1bursts.snap_graph import (
+    NODATA_SENTINEL,
+    CoherenceConfig,
+    GTCConfig,
+    InterferogramConfig,
+    RTCConfig,
+)
 from s1bursts.summary import ErrorResult, OkResult, OperationResult
 
 if TYPE_CHECKING:
@@ -50,11 +58,10 @@ if TYPE_CHECKING:
 
     from upath import UPath
 
-    from s1bursts.burst import Burst, BurstPair
+    from s1bursts.burst import BurstPair
     from s1bursts.config import SNAPSettings
     from s1bursts.filemanager import FileManager
     from s1bursts.product_tags import RasterMetadata
-    from s1bursts.snap_graph import CoherenceConfig
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +117,16 @@ def _resolve_gpt_path(bin_dir: Path | None, snap_settings: SNAPSettings) -> Path
 
 # Tested versions, as (major, minor). The CI matrix and README badge must agree;
 # tests/test_supported_snap_versions.py enforces that.
+#
+# SNAP 13 and 14 differ, measured on one burst with a shared SLC and DEM cache:
+# gamma-0 by 1.1 % at the median (0.05 dB, unbiased) and 9.5 % at p99, and
+# coherence 0.004 lower under 14. Terrain-Correction is the changed operator:
+# SNAP 14 adds a bistatic residual correction to range-Doppler geolocation, a
+# sub-pixel azimuth shift (at most 0.05 px) growing with range; coherence also
+# has `correctCoherenceBias`. Ruled out: the DEM readers (AddElevation is
+# bit-identical), the resampling kernels and SNAP-4160's calibration floor.
+# These were measured with the annotated orbit under SNAP 14 (see
+# `_apply_orbit_file` in snap_graph.py); how much of them it explains is open.
 SUPPORTED_SNAP_VERSIONS: Final[tuple[tuple[int, int], ...]] = ((13, 0), (14, 0))
 
 
@@ -192,8 +209,10 @@ def snap_dem_module_version(gpt_path: Path) -> tuple[int, ...] | None:
     SNAP versions its modules separately from the installation: a module update
     leaves ``VERSION.txt`` unchanged. Reads the version the module's jar declares,
     in the installation and in the user's SNAP directory, where updates land when
-    the installation is not writable, and returns the newer. Not cached: the module
-    is updated independently of SNAP, possibly while a process is running.
+    the installation is not writable, and returns the newer. The jar is read
+    rather than NetBeans' ``update_tracking`` record, which the conda package
+    lacks. Not cached: the module is updated independently of SNAP, possibly
+    while a process is running.
 
     Parameters
     ----------
@@ -388,6 +407,11 @@ def _normalize_nodata(dataset: rasterio.io.DatasetWriter, nodata: float) -> int:
     zero in every band preserves valid zero crossings in complex products. This
     normalization is only safe after the graph's no-data band maths has run.
     """
+    # Terrain-Correction fills a tile whose DEM is all no-data in a copy of the
+    # buffer it never writes back (getRawSamples without setRawSamples). The copy
+    # exists only for tiles the image edge clips, so only edge tiles over a DEM
+    # void (or the sea, under the built-in DEM too) keep zeros; SNAP 13 and 14
+    # alike. Drop this once SNAP writes the fill back.
     replaced = 0
     for _, window in dataset.block_windows(1):
         data = dataset.read(window=window)
@@ -492,12 +516,12 @@ class SNAPConfig:
         self.resolved_gpt_path = _resolve_gpt_path(self.bin, snap_settings)
         logger.debug("Resolved SNAP GPT executable: %s", self.resolved_gpt_path)
 
-        # The coherence graph's options and every product's tags depend on it.
+        # The graphs depend on it: operator parameters and band names.
         self.resolved_snap_version = snap_version(self.resolved_gpt_path)
         if self.resolved_snap_version is None:
             logger.warning(
-                "Could not determine the SNAP version of '%s'; products will record it "
-                "as unknown, and the Coherence options of SNAP 14 are unavailable.",
+                "Could not determine the SNAP version of '%s'; building the graphs of "
+                "SNAP 13 and earlier, which a newer SNAP may reject.",
                 self.resolved_gpt_path,
             )
         else:
@@ -508,8 +532,8 @@ class SNAPConfig:
             if self.resolved_snap_version[:2] not in SUPPORTED_SNAP_VERSIONS:
                 logger.warning(
                     "SNAP %s has not been tested with this version of s1bursts, which is "
-                    "tested against %s. Processing may still work; graphs are built for "
-                    "the closest tested version.",
+                    "tested against %s. Processing may still work; graph band names are "
+                    "chosen for the closest known naming.",
                     ".".join(str(part) for part in self.resolved_snap_version),
                     ", ".join(f"{major}.{minor}" for major, minor in SUPPORTED_SNAP_VERSIONS),
                 )
@@ -865,21 +889,21 @@ class SNAPClient:
                 rtc = RTCProduct.from_burst(burst, crs=crs)
             except NoUTMZoneError as err:
                 return _item_failure(burst, err)
-            return self._create_backscatter(burst, rtc, config, overwrite=overwrite)
+            return self._create(burst, rtc, config, overwrite=overwrite)
         if isinstance(config, GTCConfig):
             try:
                 gtc = GTCProduct.from_burst(burst, crs=crs)
             except NoUTMZoneError as err:
                 return _item_failure(burst, err)
-            return self._create_backscatter(burst, gtc, config, overwrite=overwrite)
+            return self._create(burst, gtc, config, overwrite=overwrite)
         msg = f"`config` must be an RTCConfig or a GTCConfig, received '{type(config).__name__}'."
         raise TypeError(msg)
 
-    def _existing[P: RTCProduct | GTCProduct | CoherenceProduct](
+    def _existing[P: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct](
         self,
         source: Burst | BurstPair,
         product: P,
-        config: RTCConfig | GTCConfig | CoherenceConfig,
+        config: RTCConfig | GTCConfig | CoherenceConfig | InterferogramConfig,
         *,
         overwrite: bool,
     ) -> OkResult[P] | None:
@@ -894,45 +918,60 @@ class SNAPClient:
             snap_version=self.config.resolved_snap_version,
         )
 
-    def _create_backscatter[P: RTCProduct | GTCProduct](
+    def _create[P: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct](
         self,
-        burst: Burst,
+        source: Burst | BurstPair,
         product: P,
-        config: RTCConfig | GTCConfig,
+        config: RTCConfig | GTCConfig | CoherenceConfig | InterferogramConfig,
         *,
         overwrite: bool,
     ) -> OperationResult[P]:
-        """Run the backscatter graph of ``config`` for ``product``, unless it exists."""
-        label = product.product_type
+        """Run the graph of ``config`` for ``product``, unless it exists."""
         product_path = self.manager.get_product_path(product)
 
-        skipped = self._existing(burst, product, config, overwrite=overwrite)
+        skipped = self._existing(source, product, config, overwrite=overwrite)
         if skipped is not None:
             return skipped
 
-        logger.info("Creating %s product: '%s'", label, product_path.name)
+        logger.info("Creating %s product: '%s'", product.product_type, product_path.name)
+
+        # The graphs name their sources: one burst, or the primary and secondary of a pair.
+        bursts = (
+            {"source": source}
+            if isinstance(source, Burst)
+            else {"primary": source.primary, "secondary": source.secondary}
+        )
+        params = {
+            "swath": product.sub_swath,
+            "polarization": product.polarization,
+            "crs": get_epsg_string(product.crs),
+        }
+        if isinstance(product, CoherenceProduct | InterferogramProduct):
+            params["date1"] = product.date_primary.strftime("%d%b%Y")
+            params["date2"] = product.date_secondary.strftime("%d%b%Y")
 
         with tempfile.TemporaryDirectory(prefix="s1bursts-") as tmp:
             tmp_dir = Path(tmp)
             staging_file = tmp_dir / product_path.name
             graph_file = _write_graph(
                 tmp_dir,
-                "backscatter",
+                product.product_type.lower(),
                 config.to_xml(snap_version=self.config.resolved_snap_version),
             )
             with snap_worker_userdir(self.config.resolved_auxdata_path, tmp_dir) as snap_userdir:
                 try:
-                    source_file = self._stage_slc(burst, tmp_dir)
+                    source_files = {
+                        name: self._stage_slc(burst, tmp_dir) for name, burst in bursts.items()
+                    }
                     self._run_gpt(
                         graph=graph_file,
-                        source_files={"source": source_file},
-                        source_locations={"source": self.manager.get_slc_path(burst)},
-                        snap_userdir=snap_userdir,
-                        process_params={
-                            "swath": product.sub_swath,
-                            "polarization": product.polarization,
-                            "crs": get_epsg_string(product.crs),
+                        source_files=source_files,
+                        source_locations={
+                            name: self.manager.get_slc_path(burst)
+                            for name, burst in bursts.items()
                         },
+                        snap_userdir=snap_userdir,
+                        process_params=params,
                         target_file=staging_file,
                     )
                     self._finalize_product(
@@ -946,10 +985,10 @@ class SNAPClient:
                         normalize_nodata=config.replace_zeros_with_nan,
                     )
                 except _ITEM_ERRORS as e:
-                    return _item_failure(burst, e)
+                    return _item_failure(source, e)
 
         logger.info("Successfully created '%s'", product_path.name)
-        return OkResult(source=burst, result=product)
+        return OkResult(source=source, result=product)
 
     def create_coherence(
         self,
@@ -991,6 +1030,8 @@ class SNAPClient:
 
         Raises
         ------
+        TypeError
+            If ``config`` is not a ``CoherenceConfig``.
         ValueError
             If ``crs`` is not a WGS 84 / UTM zone. Raised, not recorded,
             because a wrong ``crs`` would fail every burst. Under ``"auto"``,
@@ -1009,65 +1050,81 @@ class SNAPClient:
             If the product exists, ``overwrite`` is ``False``, and it cannot
             be read to check its settings.
         """
+        if not isinstance(config, CoherenceConfig):
+            msg = f"`config` must be a CoherenceConfig, received '{type(config).__name__}'."
+            raise TypeError(msg)
         try:
             product = CoherenceProduct.from_burst_pair(pair, crs=crs)
         except NoUTMZoneError as err:
             return _item_failure(pair, err)
-        product_path = self.manager.get_product_path(product)
+        return self._create(pair, product, config, overwrite=overwrite)
 
-        skipped = self._existing(pair, product, config, overwrite=overwrite)
-        if skipped is not None:
-            return skipped
+    def create_interferogram(
+        self,
+        pair: BurstPair,
+        crs: CRSInput | Literal["auto"],
+        *,
+        config: InterferogramConfig,
+        overwrite: bool = False,
+    ) -> OperationResult[InterferogramProduct]:
+        """Compute the interferogram from a burst pair.
 
-        logger.info("Creating coherence product: '%s'", product_path.name)
+        Parameters
+        ----------
+        pair
+            Burst pair to process.
+        crs
+            The coordinate reference system of the geocoded output, a WGS 84 /
+            UTM zone, north or south, which product file names record. Given as
+            a CRS object, an authority string such as ``"EPSG:32632"`` or an
+            EPSG code, or ``"auto"`` to process each pair in the UTM zone
+            that holds its footprint (``utm_zone``). Use ``"auto"`` for
+            pairs processed on their own, such as a time series, and the
+            target cell's ``crs`` for products meant for a composite: an input
+            in another zone than the cell raises ``InconsistentInputsError``
+            when composited.
+        config
+            Graph-shape configuration.
+        overwrite
+            Whether to overwrite an existing product. Without it, an existing
+            product is returned as skipped, after checking that the settings
+            it records match ``config``.
 
-        with tempfile.TemporaryDirectory(prefix="s1bursts-") as tmp:
-            tmp_dir = Path(tmp)
-            staging_file = tmp_dir / product_path.name
-            graph_file = _write_graph(
-                tmp_dir,
-                "coherence",
-                config.to_xml(snap_version=self.config.resolved_snap_version),
-            )
-            with snap_worker_userdir(self.config.resolved_auxdata_path, tmp_dir) as snap_userdir:
-                try:
-                    primary_file = self._stage_slc(pair.primary, tmp_dir)
-                    secondary_file = self._stage_slc(pair.secondary, tmp_dir)
-                    self._run_gpt(
-                        graph=graph_file,
-                        source_files={
-                            "primary": primary_file,
-                            "secondary": secondary_file,
-                        },
-                        source_locations={
-                            "primary": self.manager.get_slc_path(pair.primary),
-                            "secondary": self.manager.get_slc_path(pair.secondary),
-                        },
-                        snap_userdir=snap_userdir,
-                        process_params={
-                            "swath": product.sub_swath,
-                            "polarization": product.polarization,
-                            "date1": product.date_primary.strftime("%d%b%Y"),
-                            "date2": product.date_secondary.strftime("%d%b%Y"),
-                            "crs": get_epsg_string(product.crs),
-                        },
-                        target_file=staging_file,
-                    )
-                    self._finalize_product(
-                        staging_file,
-                        product_path,
-                        metadata=product_tags.burst_metadata(
-                            product,
-                            config,
-                            snap_version=self.config.resolved_snap_version,
-                        ),
-                        normalize_nodata=config.replace_zeros_with_nan,
-                    )
-                except _ITEM_ERRORS as e:
-                    return _item_failure(pair, e)
+        Returns
+        -------
+        OperationResult
+            Result of the interferogram processing.
 
-        logger.info("Successfully created '%s'", product_path.name)
-        return OkResult(source=pair, result=product)
+        Raises
+        ------
+        TypeError
+            If ``config`` is not an ``InterferogramConfig``.
+        ValueError
+            If ``crs`` is not a WGS 84 / UTM zone. Raised, not recorded,
+            because a wrong ``crs`` would fail every burst. Under ``"auto"``,
+            a footprint outside the UTM zones fails this item alone and is
+            recorded as a ``NoUTMZoneError``.
+        OSError, SnapProcessingError or RasterWriteError
+            If the disk is full, over quota or read-only, which would fail
+            every remaining item alike: an ``OSError`` saying so, or an error
+            caused by one or whose message or GPT output says so.
+        ProductSettingsMismatchError
+            If the product exists, ``overwrite`` is ``False``, and the product
+            records other settings than ``config`` or another SNAP version, or
+            does not record one of them. An undetermined SNAP version is not
+            compared.
+        OSError or RasterioError
+            If the product exists, ``overwrite`` is ``False``, and it cannot
+            be read to check its settings.
+        """
+        if not isinstance(config, InterferogramConfig):
+            msg = f"`config` must be an InterferogramConfig, received '{type(config).__name__}'."
+            raise TypeError(msg)
+        try:
+            product = InterferogramProduct.from_burst_pair(pair, crs=crs)
+        except NoUTMZoneError as err:
+            return _item_failure(pair, err)
+        return self._create(pair, product, config, overwrite=overwrite)
 
 
 def _populate_worker_userdir(worker_userdir: Path, shared_cache: Path) -> None:

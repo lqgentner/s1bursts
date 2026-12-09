@@ -11,12 +11,16 @@ FROM ubuntu:24.04
 #   fontconfig      - SNAP initialises AWT's font manager even with --nogui
 #   ca-certificates - SNAP fetches orbit files and DEM tiles over HTTPS
 #   git             - hatch-vcs derives the package version from the checkout
-RUN apt-get update && apt-get install -y --no-install-recommends \
+#   tzdata          - the validation group's tzlocal warns without
+#                     /etc/localtime, which fails the suite, and zoneinfo
+#                     then finds no zone to load
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
         fontconfig \
         git \
         libgfortran5 \
+        tzdata \
         wget \
     && rm -rf /var/lib/apt/lists/*
 

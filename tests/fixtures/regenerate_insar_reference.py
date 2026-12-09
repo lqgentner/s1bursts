@@ -1,4 +1,4 @@
-"""Regenerate the committed InSAR coherence cross-validation record.
+"""Regenerate the committed InSAR cross-validation record: coherence and phase.
 
 Run this only when the comparison against HyP3 deliberately changes -- a SNAP
 upgrade, a graph change, a new scene -- and review the resulting diff to
@@ -10,8 +10,10 @@ what users receive::
     uv run --env-file .env python tests/fixtures/regenerate_insar_reference.py mojave-iw1
 
 Needs CDSE credentials, Earthdata credentials (which are also the HyP3 login),
-and a working SNAP install. Each scene downloads two bursts and runs SNAP GPT,
-which takes a few minutes.
+and a working SNAP install. Each scene downloads two bursts and runs SNAP GPT
+for its coherence and its interferogram, which takes a few minutes. The seam
+scenes are neighbouring bursts of one pair, compared for phase only, and
+their overlaps are compared in both processors.
 
 The reference itself is processed on demand by ASF, so unlike an archived
 product it has to be ordered: ``--submit`` allows this script to queue the HyP3
@@ -38,6 +40,7 @@ from typing import TYPE_CHECKING, Any, cast
 import zipfile
 
 from freezebase.download import HTTPDownloader
+import numpy as np
 import pyproj
 import rasterio
 import rasterio.crs
@@ -51,23 +54,32 @@ from s1bursts import (
     BurstProcessor,
     CoherenceConfig,
     FileManager,
+    InterferogramConfig,
     SearchQuery,
     SNAPConfig,
 )
 from s1bursts.burst import BurstPair, BurstPairCollection
 from tests.insar_validation import (
     BLOCK,
+    EDGE_EROSION_PX,
     GRID_SPACING,
     LOOKS,
+    PHASE_MIN_COHERENCE,
     SCENES,
+    SEAM_SCENES,
+    SEAMS,
     Scene,
+    _erode,
     agreement,
     alignment_scan,
+    phase_agreement,
+    phase_valid_mask,
     quantile_map,
     reference_spread,
+    seam_step,
     valid_mask,
 )
-from tests.raster_comparison import read_aligned
+from tests.raster_comparison import read_aligned, read_common
 from tests.validation_toolchain import processing_fingerprint, toolchain, toolchain_conflict
 
 if TYPE_CHECKING:
@@ -97,9 +109,19 @@ def processing_config() -> CoherenceConfig:
     return CoherenceConfig(grid_spacing=GRID_SPACING)
 
 
-def scene_fingerprint(scene: Scene) -> str:
+def interferogram_config() -> InterferogramConfig:
+    """Graph configuration every scene's interferogram is processed with.
+
+    Multilooked 5 x 1, as HyP3's, so that both phases average the same samples
+    before HyP3 filters its own.
+    """
+    return InterferogramConfig(grid_spacing=GRID_SPACING, multilook=(5, 1))
+
+
+def scene_fingerprint(scene: Scene, *, interferogram: bool = False) -> str:
     """Cache key for this scene's processed product; see `processing_fingerprint`."""
-    return processing_fingerprint(processing_config(), scene.crs)
+    config = interferogram_config() if interferogram else processing_config()
+    return processing_fingerprint(config, scene.crs)
 
 
 def burst_granule(scene: Scene, acquisition: str) -> str:
@@ -257,24 +279,28 @@ def _reference_versions(readme: Path) -> dict[str, str]:
     return match.groupdict() if match else {}
 
 
-def fetch_coherence(job: Job, destination: Path) -> tuple[Path, dict[str, str]]:
-    """Download a HyP3 product and extract what the comparison reads from it.
+# The layers of a HyP3 product the comparisons read.
+LAYERS = ("corr", "wrapped_phase")
 
-    Only the coherence layer and the README are kept: the archive holds a dozen
-    layers this comparison never reads, and the work directory persists between
+
+def fetch_layers(job: Job, destination: Path) -> tuple[dict[str, Path], dict[str, str]]:
+    """Download a HyP3 product and extract what the comparisons read from it.
+
+    Only the `LAYERS` and the README are kept: the archive holds a dozen
+    layers the comparisons never read, and the work directory persists between
     runs.
 
     Returns
     -------
-    tuple of (pathlib.Path, dict)
-        The coherence GeoTIFF, and the versions of the software that produced
-        it.
+    tuple of (dict, dict)
+        Each layer's GeoTIFF by its suffix, and the versions of the software
+        that produced them.
 
     Raises
     ------
     RuntimeError
         If the job does not carry exactly one product archive, or the archive
-        does not hold the expected coherence layer.
+        does not hold one of the layers.
     """
     destination.mkdir(parents=True, exist_ok=True)
     archives = [
@@ -285,16 +311,16 @@ def fetch_coherence(job: Job, destination: Path) -> tuple[Path, dict[str, str]]:
         raise RuntimeError(msg)
 
     product = archives[0].removesuffix(".zip")
-    member = f"{product}/{product}_corr.tif"
-    coherence = destination / member
+    members = {layer: f"{product}/{product}_{layer}.tif" for layer in LAYERS}
+    layers = {layer: destination / member for layer, member in members.items()}
 
     def readme() -> Path | None:
         """Find the extracted README, whatever ASF happens to call it."""
         return next(iter(sorted((destination / product).glob("*README.md.txt"))), None)
 
     extracted = readme()
-    if coherence.exists() and extracted is not None:
-        return coherence, _reference_versions(extracted)
+    if all(path.exists() for path in layers.values()) and extracted is not None:
+        return layers, _reference_versions(extracted)
 
     # Fetched with this package's downloader rather than `job.download_files()`,
     # whose progress-bar wrapper leaves the file object to the garbage collector;
@@ -307,10 +333,11 @@ def fetch_coherence(job: Job, destination: Path) -> tuple[Path, dict[str, str]]:
         )
     with zipfile.ZipFile(downloaded) as archive:
         names = archive.namelist()
-        if member not in names:
-            msg = f"{downloaded.name} does not hold {member}"
-            raise RuntimeError(msg)
-        archive.extract(member, destination)
+        for member in members.values():
+            if member not in names:
+                msg = f"{downloaded.name} does not hold {member}"
+                raise RuntimeError(msg)
+            archive.extract(member, destination)
         # Matched by suffix rather than spelled out: the version provenance
         # should not be lost to a rename, and it is not worth failing a
         # campaign over.
@@ -319,19 +346,21 @@ def fetch_coherence(job: Job, destination: Path) -> tuple[Path, dict[str, str]]:
     downloaded.unlink()
 
     extracted = readme()
-    return coherence, _reference_versions(extracted) if extracted is not None else {}
+    return layers, _reference_versions(extracted) if extracted is not None else {}
 
 
-def process(scene: Scene, work: Path) -> Path:
-    """Produce this package's coherence for one burst pair at HyP3's posting.
+def process(scene: Scene, work: Path, *, interferogram: bool = False) -> Path:
+    """Produce this package's coherence or interferogram for one burst pair at HyP3's posting.
 
     The cached product is keyed by :func:`processing_fingerprint`, so a SNAP or
     graph change starts from a clean raster instead of silently reusing the
     previous one.
     """
-    fingerprint = scene_fingerprint(scene)
+    fingerprint = scene_fingerprint(scene, interferogram=interferogram)
+    kind = "ifg" if interferogram else "coh"
     product = (
-        work / f"{scene.name}-{scene.reference_date}-{scene.secondary_date}-{fingerprint}.tif"
+        work
+        / f"{scene.name}-{scene.reference_date}-{scene.secondary_date}-{kind}-{fingerprint}.tif"
     )
     if product.exists():
         return product
@@ -363,16 +392,23 @@ def process(scene: Scene, work: Path) -> Path:
 
     processor = BurstProcessor(
         manager,
-        SNAPConfig(max_workers=1, max_ram_gb=6),
+        # The interferogram graph runs out of a 6 GB heap; SNAP output does not
+        # depend on the heap size.
+        SNAPConfig(max_workers=1, max_ram_gb=12),
         show_progress=False,
         continue_on_error=False,
     )
-    result = processor.create_coherences(
-        BurstPairCollection.from_pairs([BurstPair(primary=reference[0], secondary=secondary[0])]),
-        crs=pyproj.CRS(scene.crs),
-        config=processing_config(),
-        overwrite=True,
+    pairs = BurstPairCollection.from_pairs(
+        [BurstPair(primary=reference[0], secondary=secondary[0])]
     )
+    if interferogram:
+        result = processor.create_interferograms(
+            pairs, crs=pyproj.CRS(scene.crs), config=interferogram_config(), overwrite=True
+        )
+    else:
+        result = processor.create_coherences(
+            pairs, crs=pyproj.CRS(scene.crs), config=processing_config(), overwrite=True
+        )
     result.raise_on_failure()
 
     # `get_product_path` may hand back a UPath for remote stores; these
@@ -381,7 +417,7 @@ def process(scene: Scene, work: Path) -> Path:
     return product
 
 
-def _check_projection(coherence: Path, scene: Scene) -> None:
+def _check_projection(layer: Path, scene: Scene) -> None:
     """Refuse a HyP3 product that was geocoded into another UTM zone.
 
     HyP3 picks the zone from the upper-left corner of the burst it processed,
@@ -394,7 +430,7 @@ def _check_projection(coherence: Path, scene: Scene) -> None:
     RuntimeError
         If the product's CRS is not the scene's.
     """
-    with rasterio.open(coherence) as src:
+    with rasterio.open(layer) as src:
         if src.crs != rasterio.crs.CRS.from_string(scene.crs):
             msg = (
                 f"{scene.name}: HyP3 geocoded this burst into {src.crs}, but Scene.crs "
@@ -403,26 +439,52 @@ def _check_projection(coherence: Path, scene: Scene) -> None:
             raise RuntimeError(msg)
 
 
-def compare_scene(
-    scene: Scene,
-    work: Path,
-    hyp3: HyP3,
-    *,
-    allow_submit: bool = False,
-) -> dict[str, Any]:
-    """Run the comparison for one scene and return its record entry."""
+def _our_phase(
+    ours: Path, theirs: dict[str, Path]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
+    """Read our wrapped phase, HyP3's and our coherence on the window both cover."""
+    real, theirs_phase, _, alignment = read_aligned(ours, theirs["wrapped_phase"], "ifg_real")
+    imag, _, _, _ = read_aligned(ours, theirs["wrapped_phase"], "ifg_imag")
+    coherence, _, _, _ = read_aligned(ours, theirs["wrapped_phase"], "coherence")
+    return np.arctan2(imag, real), theirs_phase, coherence, alignment
+
+
+def compare_phase(scene: Scene, work: Path, layers: dict[str, Path]) -> dict[str, Any]:
+    """Compare this package's wrapped phase with HyP3's for one scene."""
+    ours, theirs, coherence, alignment = _our_phase(
+        process(scene, work, interferogram=True), layers
+    )
+    return {
+        "processing_fingerprint": scene_fingerprint(scene, interferogram=True),
+        "multilook": list(interferogram_config().multilook or ()),
+        "min_coherence": PHASE_MIN_COHERENCE,
+        "alignment": alignment,
+        **phase_agreement(ours, theirs, phase_valid_mask(ours, theirs, coherence)),
+    }
+
+
+def _reference(
+    scene: Scene, work: Path, hyp3: HyP3, *, allow_submit: bool
+) -> tuple[tuple[str, str], Job, dict[str, Path], dict[str, str]]:
+    """Find, wait for and fetch the HyP3 product of one scene."""
     granules = (
         burst_granule(scene, scene.reference_date),
         burst_granule(scene, scene.secondary_date),
     )
     job = reference_job(hyp3, scene, granules, allow_submit=allow_submit)
-    coherence, versions = fetch_coherence(job, work / "hyp3")
-    _check_projection(coherence, scene)
+    layers, versions = fetch_layers(job, work / "hyp3")
+    _check_projection(layers["corr"], scene)
+    return granules, job, layers, versions
 
-    ours_path = process(scene, work)
-    ours, theirs, _, alignment = read_aligned(ours_path, coherence, "coherence")
-    valid = valid_mask(ours, theirs)
 
+def _scene_entry(
+    scene: Scene,
+    granules: tuple[str, str],
+    job: Job,
+    layers: dict[str, Path],
+    versions: dict[str, str],
+) -> dict[str, Any]:
+    """Describe a scene and its reference, the part every record entry shares."""
     baseline = date.fromisoformat(scene.secondary_date) - date.fromisoformat(scene.reference_date)
     return {
         "full_burst_id": scene.full_burst_id,
@@ -436,7 +498,7 @@ def compare_scene(
         "hyp3_job": {
             "job_id": job.job_id,
             "name": job.name,
-            "product": coherence.parent.name,
+            "product": layers["corr"].parent.name,
             "looks": LOOKS,
             "request_time": job.request_time.isoformat(timespec="seconds"),
             "credit_cost": job.credit_cost,
@@ -445,6 +507,24 @@ def compare_scene(
             # anything in this package having changed.
             **versions,
         },
+    }
+
+
+def compare_scene(
+    scene: Scene,
+    work: Path,
+    hyp3: HyP3,
+    *,
+    allow_submit: bool = False,
+) -> dict[str, Any]:
+    """Run the coherence and phase comparisons for one scene and return its record entry."""
+    granules, job, layers, versions = _reference(scene, work, hyp3, allow_submit=allow_submit)
+    ours_path = process(scene, work)
+    ours, theirs, _, alignment = read_aligned(ours_path, layers["corr"], "coherence")
+    valid = valid_mask(ours, theirs)
+
+    return {
+        **_scene_entry(scene, granules, job, layers, versions),
         "processing_fingerprint": scene_fingerprint(scene),
         "alignment": alignment,
         "compared_px": int(valid.sum()),
@@ -458,6 +538,85 @@ def compare_scene(
         ),
         "quantiles": quantile_map(ours, theirs, valid),
         "geolocation": alignment_scan(ours, theirs, valid),
+        "phase": compare_phase(scene, work, layers),
+    }
+
+
+def compare_phase_scene(
+    scene: Scene,
+    work: Path,
+    hyp3: HyP3,
+    *,
+    allow_submit: bool = False,
+) -> dict[str, Any]:
+    """Run the phase comparison alone for one seam scene and return its record entry."""
+    granules, job, layers, versions = _reference(scene, work, hyp3, allow_submit=allow_submit)
+    return {
+        **_scene_entry(scene, granules, job, layers, versions),
+        "phase": compare_phase(scene, work, layers),
+    }
+
+
+def compare_seam(
+    first: Scene,
+    second: Scene,
+    work: Path,
+    hyp3: HyP3,
+    *,
+    allow_submit: bool = False,
+) -> dict[str, Any]:
+    """Compare the phase step between two neighbouring bursts in both processors.
+
+    Both steps are measured on the same pixels: where all four phases exist and
+    this package's coherence of both bursts is above `PHASE_MIN_COHERENCE`. A
+    step the two processors share is in the data, from an azimuth
+    misregistration that neither corrects; a step of this package's alone is
+    its own.
+    """
+    ours = [process(scene, work, interferogram=True) for scene in (first, second)]
+    theirs = [
+        _reference(scene, work, hyp3, allow_submit=allow_submit)[2] for scene in (first, second)
+    ]
+    (
+        real_a,
+        imag_a,
+        coherence_a,
+        real_b,
+        imag_b,
+        coherence_b,
+        theirs_a,
+        theirs_b,
+    ) = read_common(
+        [
+            (ours[0], "ifg_real"),
+            (ours[0], "ifg_imag"),
+            (ours[0], "coherence"),
+            (ours[1], "ifg_real"),
+            (ours[1], "ifg_imag"),
+            (ours[1], "coherence"),
+            (theirs[0]["wrapped_phase"], ""),
+            (theirs[1]["wrapped_phase"], ""),
+        ]
+    )
+    ours_a, ours_b = np.arctan2(imag_a, real_a), np.arctan2(imag_b, real_b)
+    overlap = (
+        np.isfinite(ours_a)
+        & np.isfinite(ours_b)
+        & np.isfinite(coherence_a)
+        & np.isfinite(coherence_b)
+        & (theirs_a != 0)
+        & (theirs_b != 0)
+    )
+    valid = (
+        _erode(overlap, EDGE_EROSION_PX)
+        & (coherence_a > PHASE_MIN_COHERENCE)
+        & (coherence_b > PHASE_MIN_COHERENCE)
+    )
+    return {
+        "bursts": [first.full_burst_id, second.full_burst_id],
+        "overlap_px": int(overlap.sum()),
+        "ours": seam_step(ours_a, ours_b, valid),
+        "hyp3": seam_step(theirs_a, theirs_b, valid),
     }
 
 
@@ -481,6 +640,16 @@ def login() -> HyP3:
     return HyP3(username=username, password=password)
 
 
+def _print_phase(phase: dict[str, Any]) -> None:
+    print(f"  phase offset:     {phase.get('offset_rad')} rad")
+    print(
+        f"  phase agreement:  {phase.get('resultant_length')} "
+        f"(conjugate {phase.get('conjugate_resultant_length')})"
+    )
+    print(f"  phase ramp:       {phase.get('ramp_rad_per_km')} rad/km (row, column)")
+    print(f"  block scatter:    {phase.get('block_scatter_rad')} rad")
+
+
 def main() -> int:
     """Regenerate the record, for one named scene or all of them."""
     arguments = sys.argv[1:]
@@ -488,8 +657,11 @@ def main() -> int:
     requested = next((argument for argument in arguments if not argument.startswith("-")), None)
 
     scenes = [scene for scene in SCENES if requested is None or scene.name == requested]
-    if not scenes:
-        print(f"unknown scene {requested!r}; known: {[scene.name for scene in SCENES]}")
+    # The seam scenes are compared together, since each seam needs two of them.
+    seam_scenes = list(SEAM_SCENES) if requested in (None, "seams") else []
+    if not scenes and not seam_scenes:
+        known = [scene.name for scene in SCENES] + ["seams"]
+        print(f"unknown scene {requested!r}; known: {known}")
         return 1
 
     record: dict[str, Any] = {}
@@ -504,6 +676,8 @@ def main() -> int:
         block_size_px=BLOCK,
         hyp3_job_type=JOB_TYPE,
         hyp3_looks=LOOKS,
+        interferogram_multilook=list(interferogram_config().multilook or ()),
+        phase_min_coherence=PHASE_MIN_COHERENCE,
     )
     if requested is not None and (
         conflict := toolchain_conflict(record.get("_toolchain"), versions)
@@ -525,7 +699,7 @@ def main() -> int:
     # Put every scene into HyP3's queue before waiting on any of them: the jobs
     # run in parallel there, and ordering them one finished scene at a time
     # would add a full processing round to the campaign for each extra scene.
-    for scene in scenes:
+    for scene in scenes + seam_scenes:
         queue_job(
             hyp3,
             scene,
@@ -549,6 +723,22 @@ def main() -> int:
             f"  shift (m):        {entry['geolocation']['subpixel_shift_m']} "
             f"(peak contrast {entry['geolocation']['peak_contrast']})",
         )
+        _print_phase(entry["phase"])
+
+    for scene in seam_scenes:
+        print(f"=== {scene.name} ({scene.full_burst_id}), phase only ===", flush=True)
+        record[scene.name] = compare_phase_scene(scene, work, hyp3, allow_submit=allow_submit)
+        _print_phase(record[scene.name]["phase"])
+    if seam_scenes:
+        seams: dict[str, Any] = {}
+        for first, second in SEAMS:
+            name = f"{first.name}+{second.burst_id:06d}"
+            print(f"=== seam {name} ===", flush=True)
+            seam = compare_seam(first, second, work, hyp3, allow_submit=allow_submit)
+            seams[name] = seam
+            print(f"  ours: {seam['ours']}")
+            print(f"  hyp3: {seam['hyp3']}")
+        record["seams"] = seams
 
     record["_toolchain"] = versions
     RECORD_PATH.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")

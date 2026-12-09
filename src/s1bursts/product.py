@@ -360,8 +360,8 @@ class GTCProduct(BackscatterProduct):
 
 
 @dataclass(repr=False, frozen=True)
-class CoherenceProduct(GeocodedBurst):
-    """Coherence product from burst pair.
+class CoregisteredProduct(GeocodedBurst, ABC):
+    """Base class for co-registered (stacked) products from two bursts.
 
     Parameters
     ----------
@@ -398,7 +398,7 @@ class CoherenceProduct(GeocodedBurst):
 
     @classmethod
     def from_burst_pair(cls, pair: BurstPair, crs: CRSInput | Literal["auto"]) -> Self:
-        """Create CoherenceProduct from BurstPair.
+        """Create CoregisteredProduct from BurstPair.
 
         Parameters
         ----------
@@ -413,8 +413,8 @@ class CoherenceProduct(GeocodedBurst):
 
         Returns
         -------
-        CoherenceProduct
-            Coherence product metadata.
+        CoregisteredProduct
+            Coregistered product metadata.
 
         Raises
         ------
@@ -439,11 +439,148 @@ class CoherenceProduct(GeocodedBurst):
             _rel_orbit_number=pair.rel_orbit_number,
         )
 
+
+@dataclass(repr=False, frozen=True)
+class CoherenceProduct(CoregisteredProduct):
+    """Coherence product from burst pair.
+
+    Parameters
+    ----------
+    burst_id
+        Burst identifier.
+    sub_swath
+        Sub-swath identifier.
+    crs
+        The coordinate reference system.
+    date_primary
+        Primary acquisition date.
+    date_secondary
+        Secondary acquisition date.
+    polarization
+        The polarization.
+    pass_direction
+        Pass direction, ``"Ascending"`` or ``"Descending"``. Keyword-only.
+    """
+
     @property
     @override
     def product_type(self) -> str:
         """Get product type identifier."""
         return "COH"
+
+
+@dataclass(repr=False, frozen=True)
+class InterferogramProduct(CoregisteredProduct):
+    """Interferogram product from burst pair.
+
+    Parameters
+    ----------
+    burst_id
+        Burst identifier.
+    sub_swath
+        Sub-swath identifier.
+    crs
+        The coordinate reference system.
+    date_primary
+        Primary acquisition date.
+    date_secondary
+        Secondary acquisition date.
+    polarization
+        The polarization.
+    pass_direction
+        Pass direction, ``"Ascending"`` or ``"Descending"``. Keyword-only.
+    """
+
+    @property
+    @override
+    def product_type(self) -> str:
+        """Get product type identifier."""
+        return "IFG"
+
+
+@dataclass(repr=False, frozen=True)
+class StitchedInterferogram(BaseProduct):
+    """The interferograms of one relative orbit and pair, stitched from their bursts.
+
+    The bursts it covers are those it was stitched from, which its file
+    records in the ``STITCHED_BURSTS`` tag, not its name.
+
+    Parameters
+    ----------
+    rel_orbit_number
+        Relative orbit number.
+    pass_direction
+        Pass direction, ``"Ascending"`` or ``"Descending"``.
+    polarization
+        The polarization.
+    date_primary
+        Day of the primary acquisition.
+    date_secondary
+        Day of the secondary acquisition.
+
+    Raises
+    ------
+    ValueError
+        If ``pass_direction`` is neither ``"Ascending"`` nor ``"Descending"``.
+    """
+
+    rel_orbit_number: int
+    pass_direction: PassDirection
+    polarization: Polarization
+    date_primary: Timestamp
+    date_secondary: Timestamp
+
+    def __post_init__(self) -> None:
+        """Check the pass direction and reduce the dates to their day."""
+        _check_pass_direction(self.pass_direction)
+        # The bursts of one pass are acquired seconds apart, and the name keeps the day.
+        for name in ("date_primary", "date_secondary"):
+            object.__setattr__(self, name, Timestamp(getattr(self, name)).normalize())
+
+    @property
+    @override
+    def product_type(self) -> str:
+        """Get product type identifier."""
+        return "IFG_STITCHED"
+
+    @property
+    def baseline_days(self) -> int:
+        """Calculate temporal baseline in days.
+
+        Returns
+        -------
+        int
+            Temporal baseline in days.
+        """
+        return abs((self.date_secondary - self.date_primary).days)
+
+    @classmethod
+    def from_interferogram(cls, product: InterferogramProduct) -> Self:
+        """Create the stitched product a per-burst interferogram belongs to.
+
+        Parameters
+        ----------
+        product
+            Per-burst interferogram product.
+
+        Returns
+        -------
+        StitchedInterferogram
+            The stitched product of the burst's orbit, polarization and pair.
+
+        Raises
+        ------
+        BurstMapUnavailableError
+            If the product carries no relative orbit number and the burst map
+            has not been downloaded.
+        """
+        return cls(
+            rel_orbit_number=product.rel_orbit_number,
+            pass_direction=product.pass_direction,
+            polarization=product.polarization,
+            date_primary=product.date_primary,
+            date_secondary=product.date_secondary,
+        )
 
 
 _LRW_LAYERS = frozenset({Layer.MEASUREMENT, Layer.QA_NUM, Layer.QA_CQM})

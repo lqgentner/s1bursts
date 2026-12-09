@@ -28,8 +28,10 @@ from s1bursts.snap_graph import (
     CoherenceConfig,
     GeocodingConfig,
     GTCConfig,
+    InterferogramConfig,
     RTCConfig,
 )
+from s1bursts.stitch import stitch_interferograms
 from s1bursts.time_range import TimeRange
 
 __version__ = _version("s1bursts")
@@ -42,6 +44,7 @@ __all__ = [
     "FileManager",
     "GTCConfig",
     "GeocodingConfig",
+    "InterferogramConfig",
     "MGRSGeoBox",
     "MGRSGrid",
     "RTCConfig",
@@ -51,4 +54,5 @@ __all__ = [
     "TimeRange",
     "download_burst_map",
     "prepare_dem_for_snap",
+    "stitch_interferograms",
 ]

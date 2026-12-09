@@ -20,6 +20,12 @@ descriptions:
 | RTC backscatter | `gamma0`, `scattering_area` | `gamma0` in linear power, `scattering_area` without units |
 | GTC backscatter | `beta0` | Linear power |
 | Coherence | `coherence` | Magnitude, 0 to 1, without units |
+| Interferogram | `ifg_real`, `ifg_imag`, `coherence` | Real and imaginary part of the complex interferogram, and the coherence magnitude |
+
+The phase of an interferogram is `arctan2(ifg_imag, ifg_real)`. Average or
+resample the two parts, not the phase, which wraps at ±π. A stitched
+interferogram joins the bursts of one orbit and pair and has the bands `phase`,
+wrapped and in radians, and `coherence`.
 
 Backscatter is stored as linear power, not decibels, in products and
 composites alike. Convert with
@@ -85,6 +91,8 @@ fixed fields separated by `_`. Each product type has its own pattern:
 | RTC backscatter | `S1_RTC_<orbit><pass>_<burst>_<swath>_<pol>_<date>_<zone>.tif` |
 | GTC backscatter | `S1_GTC_<orbit><pass>_<burst>_<swath>_<pol>_<date>_<zone>.tif` |
 | Coherence | `S1_COH<baseline>_<orbit><pass>_<burst>_<swath>_<pol>_<date1>_<date2>_<zone>.tif` |
+| Interferogram | `S1_IFG<baseline>_CMPLX_<orbit><pass>_<burst>_<swath>_<pol>_<date1>_<date2>_<zone>.tif` |
+| Stitched interferogram | `S1_IFG<baseline>_O<orbit><pass>_<pol>_<date1>_<date2>.tif` |
 | RTC LRW composite | `S1_RTC_LRW[_<qa>]_<square>_<pol>_<start>_<end>.tif` |
 | Coherence LRW composite | `S1_COH<baseline>_LRW[_<qa>]_<square>_<pol>_<start>_<end>.tif` |
 | RTC or GTC pass composite | `S1_RTC_COMP_<pass>[_QA-NUM]_<square>_<pol>_<start>_<end>.tif`, with `GTC` for GTC |
@@ -113,8 +121,13 @@ IW1 on ascending orbit 15, is named
 an LRW composite is named
 `S1_RTC_LRW_QA-NUM_32TLS40_VV_20250801_20250831.tif`.
 
-`FileManager` keeps SLC bursts in `s1-slc`, burst products in `s1-prod` and
-composites in `s1-comp`, below the directory it is given.
+`FileManager` keeps SLC bursts in `s1-slc`, burst products in `s1-prod`, and
+composites and stitched interferograms in `s1-comp`, below the directory it is
+given.
+
+The name of a stitched interferogram doesn't say which bursts it covers, so a
+directory contains one extent per orbit and pair. Stitching other bursts of
+that orbit and pair needs `overwrite=True`.
 
 Processing settings are not part of the name. They are recorded in the tags
 instead, and a rerun compares them before it skips an existing file. See

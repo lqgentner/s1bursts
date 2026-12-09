@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import inspect
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ from s1bursts.product import (
     CoherenceProduct,
     GTCPassComposite,
     GTCProduct,
+    InterferogramProduct,
     Layer,
     MGRSTileProduct,
     RTCLRWComposite,
@@ -46,6 +48,7 @@ from s1bursts.time_range import TimeRange
 from tests.product_stubs import RTCStub
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -588,15 +591,16 @@ class TestCalcCqm:
 # ---------------------------------------------------------------------------
 
 
-def _rtc_stub(orbit: int, day: int, direction: str = "Ascending") -> SimpleNamespace:
-    """Minimal RTCProduct-like stub consumed by the compose orchestration."""
-    return SimpleNamespace(
-        polarization="VV",
-        date=Timestamp(f"2020-01-{day:02d}"),
-        rel_orbit_number=orbit,
-        pass_direction=direction,
-        burst_id=0,
+def _rtc_stub(orbit: int, day: int, direction: PassDirection = "Ascending") -> RTCProduct:
+    """Minimal RTC product consumed by the compose orchestration, which reads no file of it."""
+    return RTCProduct(
+        burst_id=1,
         sub_swath="IW1",
+        crs=_UTM32,
+        date=Timestamp(f"2020-01-{day:02d}"),
+        polarization="VV",
+        pass_direction=direction,
+        _rel_orbit_number=orbit,
     )
 
 
@@ -1389,6 +1393,41 @@ class TestComposeByPass:
             with pytest.raises(ValueError, match=f"{name} must not be empty") as info:
                 compose([], scene.geobox)
             assert not isinstance(info.value, CompositeError)
+
+    def test_another_product_type_is_refused(self, scene: _Scene, tmp_path: Path) -> None:
+        # Previously an interferogram's real part was composited as coherence,
+        # and a GTC product as RTC.
+        rtc, gtc = _rtc("2022-08-13"), _gtc("2022-08-13")
+        coh = _coh("2022-08-01", "2022-08-13")
+        ifg = InterferogramProduct(
+            burst_id=coh.burst_id,
+            sub_swath=coh.sub_swath,
+            crs=coh.crs,
+            date_primary=coh.date_primary,
+            date_secondary=coh.date_secondary,
+            polarization=coh.polarization,
+            pass_direction=coh.pass_direction,
+            _rel_orbit_number=coh.rel_orbit_number,
+        )
+        weighter, geobox = scene.weighter, scene.geobox
+        calls: list[tuple[Callable[[], object], str]] = [
+            # pyrefly: ignore[bad-argument-type]  # the wrong type under test, as below
+            (lambda: weighter.compose_coherence_by_pass([coh, ifg], geobox), "coh_products"),
+            # pyrefly: ignore[bad-argument-type]
+            (lambda: weighter.compose_coherence_lrw([ifg], [rtc], geobox), "coh_products"),
+            # pyrefly: ignore[bad-argument-type]
+            (lambda: weighter.compose_coherence_lrw([coh], [gtc], geobox), "rtc_products"),
+            # pyrefly: ignore[bad-argument-type]
+            (lambda: weighter.compose_rtc_lrw([rtc, gtc], geobox), "rtc_products"),
+            # pyrefly: ignore[bad-argument-type]
+            (lambda: weighter.compose_rtc_by_pass([gtc], geobox), "rtc_products"),
+            # pyrefly: ignore[bad-argument-type]
+            (lambda: weighter.compose_gtc_by_pass([rtc], geobox), "gtc_products"),
+        ]
+        for compose, name in calls:
+            with pytest.raises(TypeError, match=f"`{name}` must hold .* objects only"):
+                compose()
+        assert not list(tmp_path.rglob("*.tif"))
 
     def test_a_cell_no_input_reaches_raises_and_writes_nothing(
         self, scene: _Scene, tmp_path: Path
@@ -2563,9 +2602,8 @@ class TestComposeTimeRange:
     ) -> None:
         """CDSE bursts carry a UTC time of day; an acquisition on the window's last day counts."""
         fm, weighter, geobox = TestComposeReturns._setup(tmp_path)
-        p1, p2 = _rtc_stub(10, 12), _rtc_stub(20, 24)
-        p1.date = Timestamp("2020-01-12T05:31:07", tz="UTC")
-        p2.date = Timestamp("2020-01-24T17:12:44", tz="UTC")
+        p1 = replace(_rtc_stub(10, 12), date=Timestamp("2020-01-12T05:31:07", tz="UTC"))
+        p2 = replace(_rtc_stub(20, 24), date=Timestamp("2020-01-24T17:12:44", tz="UTC"))
         power = {
             id(p1): np.full((2, 2), 1.0, np.float32),
             id(p2): np.full((2, 2), 2.0, np.float32),
@@ -2573,7 +2611,7 @@ class TestComposeTimeRange:
         area = {id(p1): np.full((2, 2), 2.0, np.float32), id(p2): np.full((2, 2), 4.0, np.float32)}
         TestComposeReturns._patch_load(weighter, power, area)
         window = TimeRange("2020-01-12", "2020-01-24")
-        # pyrefly: ignore [bad-argument-type]
+        # pyrefly: ignore [bad-argument-type]  # the stub cell
         product = weighter.compose_rtc_lrw([p1, p2], geobox, aggregation="mean", time_range=window)
         assert isinstance(product, RTCLRWComposite)
         with rasterio_open(fm.get_product_path(product)) as src:
@@ -2590,9 +2628,8 @@ class TestComposeTimeRange:
         power = {id(p): np.full((2, 2), 1.0, np.float32) for p in [*asc, *desc]}
         TestComposeReturns._patch_load(weighter, power)
         window = TimeRange("2020-01-01", "2020-01-31")
-        # Stubs stand in for real RTC products and the cell.
+        # A stub stands in for the cell.
         result = weighter.compose_rtc_by_pass(
-            # pyrefly: ignore [bad-argument-type]
             [*asc, *desc],
             # pyrefly: ignore [bad-argument-type]
             geobox,

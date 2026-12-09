@@ -30,12 +30,15 @@ from s1bursts import (
     CoherenceConfig,
     FileManager,
     GTCConfig,
+    InterferogramConfig,
     MGRSGeoBox,
     ResolutionWeighter,
     SearchQuery,
     SNAPConfig,
     TimeRange,
+    stitch_interferograms,
 )
+from s1bursts.burst import BurstPairCollection
 from s1bursts.config import get_settings
 from s1bursts.dem import _get_transformer
 from s1bursts.errors import ConfigurationError
@@ -52,7 +55,7 @@ from tests.safe_conformance import check_burst_safe, compare_burst_safes
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from s1bursts.burst import Burst, BurstCollection, BurstPairCollection
+    from s1bursts.burst import Burst, BurstCollection
     from tests.dem_probe import DEMProbe
 
 pytestmark = pytest.mark.integration
@@ -303,6 +306,29 @@ def downloaded_pair(catalog: BurstCatalog) -> BurstPairCollection:
     return pairs
 
 
+@pytest.fixture(scope="module")
+def downloaded_strip(
+    catalog: BurstCatalog, downloaded_pair: BurstPairCollection
+) -> BurstPairCollection:
+    """Download the same pair of the next burst along the track as well."""
+    bursts = catalog.search(
+        SearchQuery(
+            time_range=PAIR_TIME_RANGE,
+            burst_id=BURST_ID + 1,
+            sub_swath=SUB_SWATH,
+            polarization=POLARIZATION,
+        ),
+    )
+    neighbour = bursts.find_pairs(baseline=PAIR_BASELINE_DAYS)[0]
+    first = downloaded_pair[0]
+    # One data take, so the two bursts are seconds apart.
+    assert neighbour.primary.date.normalize() == first.primary.date.normalize()
+    strip = BurstPairCollection.from_pairs([first, neighbour])
+    summary = catalog.download(strip, endpoint="odata")
+    assert summary.n_failed == 0, [str(item.error) for item in summary.failed_items]
+    return strip
+
+
 class TestSnapProcessing:
     @requires_cdse_credentials
     @requires_snap
@@ -441,9 +467,7 @@ class TestSnapProcessing:
         definition of coherence — one band, bounded to [0, 1], on the standard
         grid.
         """
-        # A larger budget than the RTC tests above, and fewer threads. Carried over
-        # from the interferogram test, whose topographic-phase step ran out of heap
-        # at 6 GB across eight threads; it has not been measured for coherence.
+        # The interferogram test's budget: this graph also subtracts topographic phase.
         processor = BurstProcessor(
             file_manager,
             SNAPConfig(max_workers=1, max_ram_gb=8, threads_per_job=2),
@@ -485,6 +509,160 @@ class TestSnapProcessing:
         assert not (coh[valid] == 0).any()
         # Some alpine ground stays correlated over 12 days; noise would sit near zero.
         assert np.median(coh[valid]) > 0.1
+
+    @requires_cdse_credentials
+    @requires_snap
+    def test_gpt_creates_interferogram(
+        self,
+        file_manager: FileManager,
+        downloaded_pair: BurstPairCollection,
+    ) -> None:
+        """End-to-end GPT test for the interferometric graph: two SLC zips -> IFG.
+
+        The phase is validated against HyP3 by `pytest -m validation`, so what is
+        asserted of it here is that the graph runs and that its product is shaped
+        like a geocoded complex interferogram. The coherence band is compared with
+        the coherence product of the same pair.
+        """
+        # A larger budget than the RTC tests above, and fewer threads: the peak
+        # is InterferogramOp's topographic-phase step, which triangulates the
+        # DEM per tile, so concurrent tiles multiply it. 6 GB across the default
+        # eight threads runs out of Java heap there; 8 GB across two does not.
+        processor = BurstProcessor(
+            file_manager,
+            SNAPConfig(max_workers=1, max_ram_gb=8, threads_per_job=2),
+            show_progress=False,
+            continue_on_error=False,
+        )
+        config = InterferogramConfig()
+        crs = pyproj.CRS("EPSG:32632")
+
+        summary = processor.create_interferograms(downloaded_pair, crs=crs, config=config)
+
+        assert summary.n_failed == 0, [str(item.error) for item in summary.failed_items]
+        product_path = file_manager.get_product_path(summary.products[0])
+        assert product_path.exists()
+
+        with rasterio_open(product_path) as src:
+            assert src.count == len(config.output_bands) == 3
+            assert src.descriptions == tuple(config.output_bands)
+            assert src.crs.to_epsg() == 32632
+            # SNAP's GeoTIFF writer drops the NODATA tag; _finalize_product re-stamps it
+            assert src.nodata is not None
+            assert np.isnan(src.nodata)
+            # Single-look output on the standard grid: no Multilook step changes
+            # the posting, and pixel corners sit on multiples of the spacing.
+            spacing = config.grid_spacing
+            assert src.res == (spacing, spacing)
+            assert src.transform.c % spacing == pytest.approx(0.0)
+            assert src.transform.f % spacing == pytest.approx(0.0)
+            bounds = src.bounds
+
+            ifg_real, ifg_imag, coherence = src.read()
+
+        valid = np.isfinite(ifg_real)
+        # A geocoded burst is a parallelogram in its bounding box, so a large
+        # share of the frame is legitimately NaN — but most of it is not.
+        assert valid.mean() > 0.1
+        # Real and imaginary parts are the two halves of one complex sample and
+        # are therefore valid over exactly the same pixels. Their coherence is
+        # estimated over a window, so it also covers a sample without a phase.
+        assert np.array_equal(valid, np.isfinite(ifg_imag))
+        assert np.isfinite(coherence[valid]).all()
+        # Interferometric phase, not a magnitude image: both components take
+        # either sign.
+        for band, name in ((ifg_real, "ifg_real"), (ifg_imag, "ifg_imag")):
+            assert (band[valid] > 0).any(), f"{name} has no positive samples"
+            assert (band[valid] < 0).any(), f"{name} has no negative samples"
+
+        # The Interferogram operator's coherence is the Coherence operator's with
+        # its SNAP 14 options off, so the band is the coherence product of the
+        # same pair. A SNAP whose two operators diverge fails here.
+        coherences = processor.create_coherences(
+            downloaded_pair,
+            crs=crs,
+            config=CoherenceConfig(window=config.window),
+        )
+        assert coherences.n_failed == 0, [str(item.error) for item in coherences.failed_items]
+        with rasterio_open(file_manager.get_product_path(coherences.products[0])) as src:
+            assert src.bounds == bounds
+            reference = src.read(1)
+        np.testing.assert_array_equal(coherence, reference)
+
+    @requires_cdse_credentials
+    @requires_snap
+    def test_gpt_stitches_multilooked_interferograms(
+        self,
+        file_manager: FileManager,
+        downloaded_strip: BurstPairCollection,
+    ) -> None:
+        """Two neighbouring bursts of one pair, multilooked and stitched into one raster."""
+        # Other looks than the products the tests above made of this pair, so
+        # these get a product directory of their own beside the shared SLCs.
+        file_manager = FileManager(file_manager.base_dir / "multilooked", file_manager.slc_dir)
+        processor = BurstProcessor(
+            file_manager,
+            SNAPConfig(max_workers=1, max_ram_gb=8, threads_per_job=2),
+            show_progress=False,
+            continue_on_error=False,
+        )
+        config = InterferogramConfig(multilook=(4, 1))
+        crs = pyproj.CRS("EPSG:32632")
+        products = (
+            processor.create_interferograms(downloaded_strip, crs=crs, config=config)
+            .raise_on_failure()
+            .products
+        )
+        assert len(products) == 2
+
+        # The looks average the estimate of either operator alike, so the band
+        # is still the coherence product made with the same looks.
+        first = min(products, key=lambda product: product.burst_id)
+        coherences = processor.create_coherences(
+            downloaded_strip.filter(burst_id=first.burst_id),
+            crs=crs,
+            config=CoherenceConfig(window=config.window, multilook=config.multilook),
+        ).raise_on_failure()
+        with rasterio_open(file_manager.get_product_path(coherences.products[0])) as src:
+            reference = src.read(1)
+        with rasterio_open(file_manager.get_product_path(first)) as src:
+            np.testing.assert_array_equal(src.read(3), reference)
+
+        (stitched,) = stitch_interferograms(products, file_manager, overwrite=True)
+
+        path = file_manager.get_product_path(stitched)
+        with rasterio_open(path) as src:
+            assert src.descriptions == ("phase", "coherence")
+            assert src.res == (config.grid_spacing, config.grid_spacing)
+            assert src.tags()["STITCHED_BURSTS"].count(",") == 1
+            window_of = src.window
+            phase, coherence = src.read()
+        valid = np.isfinite(phase)
+        assert np.abs(phase[valid]).max() <= np.float32(np.pi)
+        assert coherence[valid].min() >= 0.0
+        assert coherence[valid].max() <= 1.0
+
+        # Every pixel is one burst's own sample, never a blend, and both
+        # bursts supply some: the seam is a cut.
+        taken = np.zeros(phase.shape, dtype=bool)
+        for product in products:
+            with rasterio_open(file_manager.get_product_path(product)) as src:
+                real, imag, burst_coherence = src.read()
+                window = window_of(*src.bounds)
+                row, col = round(window.row_off), round(window.col_off)
+            rows, cols = slice(row, row + real.shape[0]), slice(col, col + real.shape[1])
+            own = np.zeros(phase.shape, dtype=bool)
+            own[rows, cols] = burst_coherence == coherence[rows, cols]
+            # More than the overlap, which either burst could have filled.
+            assert own.sum() > 0.3 * valid.sum()
+            # arctan2 rounds the last bit differently from one array to the next.
+            np.testing.assert_allclose(
+                phase[rows, cols][own[rows, cols]],
+                np.arctan2(imag, real)[own[rows, cols]],
+                atol=1e-6,
+            )
+            taken |= own
+        assert taken[valid].all()
 
 
 # The MGRS cell over the Aletsch glacier below Konkordiaplatz, inside the
@@ -654,7 +832,9 @@ class TestExternalDEMSampling:
 
         That is why `prepare_dem_for_snap` converts heights itself and why
         `external_dem_apply_egm` defaults to False: SNAP's own conversion is
-        right only for an EGM96 DEM, and the Copernicus DEM is EGM2008.
+        right only for an EGM96 DEM, and the Copernicus DEM is EGM2008. The
+        built-in Copernicus path is not probed, since that would need the tiles;
+        it calls the same `EarthGravitationalModel96`.
         """
         transformer = _get_transformer(
             pyproj.CRS("EPSG:4326+5773"),

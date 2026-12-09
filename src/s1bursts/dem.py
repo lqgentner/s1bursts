@@ -382,6 +382,9 @@ def _prepare(
                 ),
                 dtype=output_dtype.name,
                 driver="GTiff",
+                # Not padded to whole tiles: SNAP 14 zero-fills the ragged last
+                # tile column of a tiled-GeoTIFF source, but a ragged tiled DEM
+                # was verified to give AddElevation bit-identical output.
                 tiled=True,
                 blockxsize=512,
                 blockysize=512,

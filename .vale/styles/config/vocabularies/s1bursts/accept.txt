@@ -8,7 +8,10 @@ codecov
 COGs
 conda
 configs?
+coregister
 coregistered
+coregisters
+coregistration
 CPUs
 decorrelates
 DEM('s|s)?
@@ -24,12 +27,14 @@ geocodes
 georeferencing
 Geoscience
 goldens
+Goldstein
 Herrmann
 Hogenson
-interferograms?
+[Ii]nterferograms?
 Konkordiaplatz
 Kristenson
 Martigny
+misregistration
 mosaicking
 multitemporal
 namespace
@@ -44,6 +49,7 @@ quantiles?
 rasterio
 regexes
 reprojected
+resample
 resampled
 resampling
 retagged
@@ -61,6 +67,9 @@ SNAP('s)?
 snowcovers
 snowpack
 Strozzi
+Bonforte
+Guglielmino
+Puglisi
 suppressions
 toolchain
 topsApp

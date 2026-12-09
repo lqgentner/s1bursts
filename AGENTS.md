@@ -1,27 +1,21 @@
 # s1bursts development setup
 
-s1bursts is a Sentinel-1 SLC burst download and InSAR processing package, built on the CDSE APIs and ESA SNAP GPT. The [user guide](user_guide/) describes the product model and the API from a user's side. The sections below give the reasoning behind it, which users do not need.
+s1bursts is a Sentinel-1 SLC burst download and InSAR processing package, built on the CDSE APIs and ESA SNAP GPT. The [user guide](user_guide/) describes the product model and the API from a user's side. This file gives the rules for changing the package and says where the code explains the reasoning behind them.
 
-Shared geo/IO helpers (MGRS grid, rasterio/S3 raster access, HTTP download tooling) come from the sibling [freezebase](https://github.com/lqgentner/freezebase) package — the only first-party dependency, so that s1bursts can be released on PyPI with a wheel-only dependency set (without GDAL or scipy).
+Shared geo/IO helpers (MGRS grid, rasterio/S3 raster access, HTTP download tooling) come from the sibling [freezebase](https://github.com/lqgentner/freezebase) package, the only first-party dependency. s1bursts is released on PyPI with a wheel-only dependency set, so don't add GDAL or scipy.
 
 Treat signatures, return types, exceptions, import paths, and documented behavior as public
 API. Preserve compatibility unless a change is explicitly breaking.
 
 ## Environment
 
-The project uses uv and supports Python 3.12–3.15. Dependencies are declared in
-`pyproject.toml`, and the virtual environment is located at `.venv/`. freezebase is resolved
-from PyPI like any other dependency. `.python-version` pins the interpreter of `.venv/`. CI
-jobs that test a specific version pass `--python`, which takes precedence over it.
+The project uses uv and supports Python 3.12–3.15. `.python-version` pins the interpreter of `.venv/`, and CI jobs that test another version pass `--python`.
 
 ```bash
 uv sync
 ```
 
-The `Programming Language :: Python` classifiers are the source of truth for the supported
-versions (PyPI and the README badge are built from them). `tests/test_supported_python_versions.py`
-fails if the CI test matrix, `requires-python`, the lowest-bound job, Pyrefly's `python-version`,
-the SNAP image's `PYTHON_VERSION` or `.python-version` drift from them, so change them together.
+The `Programming Language :: Python` classifiers are the source of truth for the supported versions. `tests/test_supported_python_versions.py` names every other place that states them and fails when one drifts, so change them together.
 
 ## Required checks
 
@@ -33,26 +27,21 @@ uv run ruff format
 uv run pyrefly check
 ```
 
-After every code change, run tests, Ruff formatting and linting, and Pyrefly. After changing a
-Markdown or Quarto file, run Vale (see [Prose](#prose)). Rerun affected checks after fixes. Add or update tests for behavior changes. Bug fixes should include a
-regression test.
+After every code change, run tests, Ruff formatting and linting, and Pyrefly. After changing a Markdown or Quarto file, run Vale (see [Prose](#prose)). Rerun affected checks after fixes. Add or update tests for behavior changes. Bug fixes should include a regression test.
 
 ```bash
-uv run pytest -m integration   # network/SNAP integration tests
-uv run pytest -m "integration and snap"  # only the tests that invoke SNAP gpt
-uv run pytest -m validation    # scientific cross-validation against OPERA RTC-S1
+uv run pytest -m integration              # CDSE and SNAP
+uv run pytest -m "integration and snap"   # only the tests that run gpt
+uv run pytest -m validation               # against OPERA RTC-S1 and HyP3 burst InSAR
 ```
 
-Unit tests are fully offline: network, CDSE credentials, the burst-map lookup tables, and SNAP GPT are mocked. Tests marked `integration` require CDSE credentials and/or a local SNAP install (`SNAP_BIN`) exported into the environment. They are deselected by default via `addopts`, and skip themselves when a prerequisite is missing so the suite degrades gracefully on a partially configured machine.
+Unit tests are offline: network, CDSE credentials, the burst-map lookup tables, and SNAP GPT are mocked. Integration and validation tests need credentials in the environment and SNAP (`SNAP_BIN`). They are deselected by default and skip themselves when a prerequisite is missing. `S1BURSTS_REQUIRE_INTEGRATION=1` and `S1BURSTS_REQUIRE_VALIDATION=1` turn those skips into failures (`tests/conftest.py`). Decorate a test that runs `gpt` with `requires_snap` from `tests/test_integration.py`, which applies the `snap` marker and the skip together.
 
-Set `S1BURSTS_REQUIRE_INTEGRATION=1` to turn those skips into failures. CI sets it, because every prerequisite is provided there and a run that silently skipped everything would look the same as a passing one.
-
-Unexpected warnings fail the suite (`filterwarnings = ["error", ...]` in `pyproject.toml`). Add a narrow `ignore` with its reason and removal condition rather than widening the filter.
+Unexpected warnings fail the suite. Don't widen the filter: add a narrow `ignore` to `filterwarnings` in `pyproject.toml`, with its reason and removal condition.
 
 ### Coverage
 
-PR patch coverage and the project-wide coverage must both be at least 90%. Check before
-opening a PR:
+Patch coverage must be at least 90% (checked on PRs), and so must project-wide coverage (`fail_under` in `pyproject.toml`). Check before opening a PR:
 
 ```bash
 uv run pytest -q --cov=s1bursts --cov-branch --cov-report=term-missing
@@ -60,14 +49,14 @@ uv run pytest -q --cov=s1bursts --cov-branch --cov-report=term-missing
 
 ### Prose
 
-[Vale](https://vale.sh) checks the Markdown and Quarto files against `.vale.ini`: the Google developer style, proselint and ai-tells, with the rules that conflict with these docs turned off and the reason beside each. The `prose` job in CI runs the same check and fails on any alert, warnings included. Vale is pinned in the `dev` group, so `uv sync` installs it:
+Vale checks the Markdown and Quarto files against `.vale.ini`, and the `prose` job in CI fails on any alert, warnings included.
 
 ```bash
 uv run vale sync                      # downloads the packages into .vale/styles
 uv run vale $(git ls-files '*.md' '*.qmd')
 ```
 
-When the spelling check reports a correct term, add it to `.vale/styles/config/vocabularies/s1bursts/accept.txt`. An inline comment cannot turn off a package rule, so reword a false positive or turn the rule off for that file in `.vale.ini`. A frozen user-guide page shows a text change only after it is refreshed (see the contributing page of the user guide).
+When the spelling check reports a correct term, add it to `.vale/styles/config/vocabularies/s1bursts/accept.txt`. An inline comment can't turn off a package rule, so reword a false positive or turn the rule off for that file in `.vale.ini`. A frozen user-guide page shows a text change only after it is refreshed (see "Frozen tutorials" in `user_guide/17-contributing.qmd`).
 
 ### Dependency lower bounds
 
@@ -83,85 +72,37 @@ Keep `--no-sync`. Without it, `uv run` re-resolves the environment at the latest
 
 ### Scientific validation
 
-SNAP is the reference implementation for the processing graphs, so its output cannot be checked against itself. Product goldens show whether the output changed. `pytest -m validation` shows whether it is correct, by comparing against products of the same bursts from independent processors:
-
-| Output | Reference | Producer |
-| --- | --- | --- |
-| RTC (`gamma0`, `scattering_area`) | [OPERA RTC-S1](https://hyp3-docs.asf.alaska.edu/guides/opera_rtc_product_guide/) | NASA/JPL, ISCE3 |
-| Coherence (`coherence`) | [HyP3 burst InSAR](https://hyp3-docs.asf.alaska.edu/guides/burst_insar_product_guide) | ASF, ISCE2 topsApp |
-
-Both are burst-level on the same ESA burst IDs and use the same Copernicus GLO-30 DEM, so the processing chain is the substantial difference.
+SNAP is the reference implementation of the graphs, so its output can't be checked against itself. `pytest -m validation` compares the products with those of the same bursts from independent processors: RTC with OPERA RTC-S1 (ISCE3), and coherence and interferogram phase with ASF HyP3 burst InSAR (ISCE2). [`tests/fixtures/REFERENCE.md`](tests/fixtures/REFERENCE.md) describes both references, what each comparison asserts and why, and the measured differences. Don't compare with s1ard, which is built on SNAP.
 
 ```bash
 uv sync --group validation     # adds asf-search and hyp3-sdk
 uv run --env-file .env pytest -m validation
-```
-
-Needs CDSE credentials, Earthdata credentials (`EOSDIS_USERNAME` / `EOSDIS_PASSWORD`, which are also the HyP3 login), and SNAP. Each scene downloads bursts and runs GPT, so this takes a few minutes. The committed records are `tests/fixtures/opera_reference.json` and `tests/fixtures/insar_reference.json`. Regenerate them with the `regenerate_*_reference.py` scripts beside them and review the diff, since every moved number is a change in what users receive.
-
-HyP3 processes on demand, so its half has to be ordered first — one job per scene, a quarter of an hour each, paid for in HyP3 credits:
-
-```bash
 uv run --env-file .env python tests/fixtures/regenerate_insar_reference.py --submit
 ```
 
-Without `--submit` the script uses jobs already completed under the account and stops if there are none. `pytest -m validation` does the same and skips instead, unless `S1BURSTS_HYP3_SUBMIT=1` says it may order them itself. Products expire about two weeks after processing and then have to be ordered again — which is why `S1BURSTS_REQUIRE_VALIDATION=1` exists, turning any skipped validation test into a failure the same way `S1BURSTS_REQUIRE_INTEGRATION` does, so that a release check fails when the campaign never ran.
+It needs CDSE credentials, Earthdata credentials (`EOSDIS_USERNAME` / `EOSDIS_PASSWORD`, which are also the HyP3 login), and SNAP. HyP3 products are ordered on demand, cost HyP3 credits and expire after about two weeks. Without `--submit`, or `S1BURSTS_HYP3_SUBMIT=1` for pytest, only jobs already completed under the account are used. Regenerate `opera_reference.json` and `insar_reference.json` with the `regenerate_*_reference.py` scripts beside them and review the diff, since every moved number is a change in what users receive.
 
-[`tests/fixtures/REFERENCE.md`](tests/fixtures/REFERENCE.md) describes both reference products and the conditions each comparison depends on. For OPERA, the static layers are compared against the acquisition they were derived from, and gamma-0 is averaged in power. For HyP3, its coherence is a different estimator (phase-sigma, measured on Goldstein-filtered phase, which saturates near 1 over coherent ground), and it must be ordered at 5 × 1 looks, the setting whose estimation window matches this package's. Those are why the HyP3 comparison asserts ordering, a bounded signed offset and geolocation rather than equality of values, and why each scene declares whether its reference shows a pattern: the claims are selected from that declaration when tests are collected, so every claim a scene makes is asserted rather than skipped.
-
-SNAP output is bit-reproducible run to run, and does not depend on `-q` or `-Xmx`, so a product golden can be a checksum and a CI container with fewer CPUs than a dev machine cannot move it. It is specific to one SNAP version, though (see [SNAP versions](#snap-versions)). s1ard is built on SNAP, so comparing against it is circular and validates nothing.
+SNAP output is bit-reproducible run to run and doesn't depend on `-q` or `-Xmx`, but it is specific to one SNAP version (see [SNAP versions](#snap-versions)).
 
 ### External DEM handling
 
-`prepare_dem_for_snap()` compensates for two reported SNAP bugs: an external DEM is sampled [half a pixel south-east](https://forum.step.esa.int/t/external-dem-is-sampled-half-a-pixel-off/46042) of where its georeferencing places it, and the only geoid SNAP knows is EGM96, which it [applies to the Copernicus DEM](https://forum.step.esa.int/t/copernicus-dem-built-in-path-applies-egm96-while-the-data-is-egm2008/46041) even though those heights are EGM2008. When either is fixed the compensation becomes the error, and no test would notice: the unit tests assert what the shift does for each version, not that the version is still the right one, and every other graph reads the built-in DEM rather than a file.
+`prepare_dem_for_snap()` in `dem.py` compensates for two SNAP bugs, explained in its docstring: SNAP samples an external DEM half a pixel off, and EGM96 is the only geoid it knows. The half-pixel bug is fixed from version 14.0.2 of the `snap-dem` module, which SNAP updates without changing `VERSION.txt`, so `snap_dem_module_version()` reads the module's jar and `EXTERNAL_DEM_FIXED_IN` in `snap_client.py` sets the boundary. Once SNAP fixes either bug, the compensation becomes the error, and no unit test notices. `TestExternalDEMSampling` in `tests/test_integration.py` does, by measuring the installed `gpt` with the probe in `tests/dem_probe.py`. Run it after any SNAP or module update.
 
-The half-pixel bug is fixed in the `snap-dem` module from 14.0.2 on ([SNAP-4264](https://github.com/senbox-org/snap-engine/pull/640), cherry-picked to `14.x` on 2026-10-02). The 14.0.1 tag predates the fix, and `13.x` has none. That module is updated separately from SNAP, so `VERSION.txt` still says 14.0.0 after the update. `external_dem_needs_half_pixel_shift()` therefore reads the version the module's jar declares in its manifest (`OpenIDE-Module-Specification-Version`), in the installation and in SNAP's userdir (where updates land when the installation is read-only). It reads the jar rather than NetBeans' `update_tracking` record because the conda package does not include one. `prepare_dem_for_snap()` shifts only below `EXTERNAL_DEM_FIXED_IN`. An unreadable version assumes the bug, as the older releases have it. The shift is part of the cache identity.
+### No-data in the graphs
 
-`TestExternalDEMSampling` therefore measures both against the installed `gpt`. Its probe ([`tests/dem_probe.py`](tests/dem_probe.py), which explains the method) is synthetic and takes seconds: three small DEMs and one target grid, sampled by `AddElevation` in one graph, with nothing downloaded. It says nothing about the *built-in* Copernicus path, which would need the tiles themselves. The external-DEM geoid is checked in its place, since both call the same `EarthGravitationalModel96`.
-
-### The no-data marker in the graphs
-
-`ReplaceZerosWithNoData` sits between Terrain-Flattening and Terrain-Correction and maps the SLC's zero fill onto a no-data marker, because TC otherwise averages those zeros into its interpolation kernel and biases edge pixels dark ([forum report](https://forum.step.esa.int/t/sentinel-1-slc-terrain-correction-operator-uses-zero-values-in-interpolation-instead-of-treating-them-as-no-data/45336)).
-
-The marker is the finite `NODATA_SENTINEL` (`-2**40`), not `NaN`. TC recognizes a no-data sample only through `v == tileData.noDataValue`, which is false for every `v` when the declared value is `NaN` — so SNAP 13 never reached its no-data path and let the `NaN` poison every output pixel whose kernel touched it, eroding the footprint, while SNAP 14 tests `Double.isNaN(v)` as well and did reach it. That was the whole of the 13-vs-14 mask difference (measured at 52,892 pixels on burst 30346). A finite marker is detected by both, so bilinear in both returns its upper-left kernel sample instead of blending (SNAP's `BilinearInterpolationResampling`), and nearest neighbour never blends. The cubic and sinc kernels (`CUBIC_CONVOLUTION`, `BICUBIC_INTERPOLATION`, `BISINC_*`) detect the finite marker too, but replace only `NaN` samples with the mean of the others, so they weight the marker into every pixel next to missing data. `ResamplingMethod` therefore offers only nearest neighbour and bilinear, and `GeocodingConfig` refuses the others with the reason. Allowing them would take a `NaN` marker under SNAP 14 for those graphs, whose kernels then fill the gap with the mean.
-
-The value has to lie outside every band's range: each band's `ReplaceZerosWithNoData` expression keeps only positive values (`x > 0 ? x : marker`), so any negative marker does, and `test_the_no_data_marker_cannot_match_a_valid_sample` asserts that form for every graph — a signed band cannot be added without revisiting the marker. And it has to be exactly representable in float32, because SNAP compares the float32 sample widened to double against the double it parsed from the XML — `-1e12` and `-1e30` are not, so they would silently fail the same way `NaN` does. Powers of two written out in full satisfy both. The magnitude, `2**40`, is left over from the removed interferogram, whose signed bands reached `2**31`. It was kept so the golden graphs did not move.
-
-`_normalize_nodata()` in `snap_client.py` converts the marker to `NaN` while the staging GeoTIFF is finalized, so `NaN`-as-no-data stays the product convention and the sentinel is an implementation detail of the graph. It converts the zero fill in the same pass — see below — which is why one flag, `replace_zeros_with_nan`, gates both.
-
-Do not move the node earlier. Terrain-Flattening divides by the simulated area without testing its input against no-data, so a finite marker placed before it is scaled into a different number and stops matching the declaration. SNAP 13's Terrain-Flattening also writes zeros of its own in layover, after any earlier node has run.
-
-### Zeros where the DEM has no coverage
-
-Terrain-Correction skips a tile whose DEM is entirely no-data and fills it with the band's no-data value, but writes that fill into a copy of the tile buffer it never hands back (`Tile.getRawSamples` without the matching `setRawSamples`). The copy is only taken for tiles the image edge clips, so an edge tile over a DEM void ends up in the product as exact zeros while interior tiles are correctly no-data. It is not specific to external DEMs — a coastal burst whose edge tile is all ocean does the same under the built-in Copernicus path — and SNAP 13 and 14 behave identically.
-
-`_normalize_nodata()` in `snap_client.py` therefore also converts a pixel that is zero in *every* band into no-data. This is safe because `ReplaceZerosWithNoData` has already removed the radar-geometry zeros, so the writer receives no valid pixel that is zero. For the current products, whose valid pixels are positive in every band, requiring *every* band masks the same pixels as requiring *any*. It is kept as the narrower rule, so that a band which can legitimately be zero never masks the others. That is also why the conversion runs only with `replace_zeros_with_nan` — with the node off, zeros are data. Drop the workaround once SNAP writes its fill back.
+`ReplaceZerosWithNoData` maps the SLC's zero fill onto the finite `NODATA_SENTINEL` (`-2**40`) between Terrain-Flattening and Terrain-Correction. `_normalize_nodata()` in `snap_client.py` turns the marker, and the all-band zeros Terrain-Correction writes over DEM voids, into `NaN` in the product. The comments at `NODATA_SENTINEL`, `_REFUSED_IMAGE_RESAMPLING` and the `ReplaceZerosWithNoData` nodes in `snap_graph.py`, and in `_normalize_nodata()`, give the reasons. Don't move the node before Terrain-Flattening, don't make the marker `NaN`, and keep the cubic and sinc image kernels refused.
 
 ### SNAP versions
 
-SNAP 14 added two `Coherence` parameters, exposed as `CoherenceConfig.correct_coherence_bias` and `remove_local_phase_ramp`. GPT rejects a parameter its operator does not know, so the graph includes them only for SNAP 14 and newer (`supports_coherence_options()`), and enabling either under an older or undetermined version raises `ConfigurationError`. Both default off but are still written, because SNAP's own default for `correctCoherenceBias` is on — hence the separate golden `S1_SLCtoCoh-snap14.xml`. Every operator the graphs use exists in both versions.
+`SNAPConfig` resolves the installed version (`snap_version()` reads `VERSION.txt`) and passes it to `to_xml(snap_version=...)`. An undetermined version logs a warning and builds the SNAP 13 graph. GPT rejects a parameter or band name the running version doesn't know, so write anything that differs between versions through a helper keyed on the version, as `supports_coherence_options()` and `stack_band_suffixes()` in `snap_graph.py` do. `SUPPORTED_SNAP_VERSIONS` in `snap_client.py` lists the tested versions, and `tests/test_supported_snap_versions.py` holds the CI matrix and the README badge to it.
 
-`SNAPConfig` therefore resolves the version beside the `gpt` path (`snap_version()` reads the installation's `VERSION.txt`) and passes it to `to_xml(snap_version=...)`. An undetermined version logs a warning and builds the pre-14 graph. The keyword is on every config for a uniform call, though `BackscatterConfig` does not vary with it. The product tags follow the graph: `COHERENCE_BIAS_CORRECTED` and `LOCAL_PHASE_RAMP_REMOVED` are `false` under SNAP 13, which has neither option, and `N/A` under an undetermined version, whose graph omits them and so gets SNAP's own default. An undetermined version therefore matches any other, in the skip check and among a composite's inputs, and so do these two tags.
-
-`squarePixel` is pinned to `false` and not exposed, like `grSquarePixel` on `Multilook`. Under SNAP 14 (microwave-toolbox commit 988f5d74), `true` makes `CoherenceOp.initialize()` replace `cohWinAz` with `round(cohWinRg × ground-range spacing / azimuth spacing)` (and, below 1, set it to 2 and recompute the range window), so the applied window would not be the requested one and the window tags would be wrong. SNAP 13 declares the parameter but never reads it.
-
-SNAP 14 also renamed the suffixes Back-Geocoding gives a coregistered stack's bands — `mst` became `ref`, `slv1` became `sec1`. No graph names them, because `Coherence` names its own output, but a `BandMaths` expression over the stack would have to pick the naming by version or be rejected with `Undefined symbol`.
-
-`SUPPORTED_SNAP_VERSIONS` in `snap_client.py` is the source of truth for which versions are tested, and `SNAPConfig` warns when it resolves one outside that set. The CI matrix and README badge state the same list, so `tests/test_supported_snap_versions.py` fails if the three drift apart.
-
-SNAP 13 and 14 do not produce identical pixels, so never mix them in one time series. Products record `PROCESSING_SOFTWARE_VERSION`, and neither the skip check nor a composite accepts two known versions. On one burst with a shared SLC and DEM cache the median gamma-0 difference is 1.1 % (0.05 dB, unbiased) and p99 is 9.5 %. Coherence is 0.004 lower on average. Terrain-Correction is the changed operator, not Terrain-Flattening or calibration: SNAP 14 adds an undocumented bistatic residual correction to its range-Doppler geolocation that cannot be turned off, a sub-pixel azimuth shift (at most 0.05 px) that grows with range. Coherence has a second cause, `correctCoherenceBias`. Already ruled out: the DEM readers (`AddElevation` is bit-identical), the resampling kernels, and the near-zero floor SNAP 13's calibration applies (SNAP-4160), which never reaches the product. SNAP 14 also zero-fills the ragged last tile column of a *tiled-GeoTIFF source product* in `AddElevation`. This package only feeds SNAP SAFE zips, and a ragged tiled external DEM was verified to give bit-identical output, so do not pad the DEM writer.
+SNAP 13 and 14 don't produce identical pixels, so never mix them in one time series. Products record `PROCESSING_SOFTWARE_VERSION`, and neither the skip check nor a composite accepts two known versions. An undetermined version (`N/A`) matches any, and so do `COHERENCE_BIAS_CORRECTED` and `LOCAL_PHASE_RAMP_REMOVED`, which follow it. The comment at `SUPPORTED_SNAP_VERSIONS` gives the measured differences. Under SNAP 14.0.0 to 14.0.2, every graph runs on the orbit annotated in the SLC instead of the precise one, a SNAP bug left to upstream (see the comment at `_apply_orbit_file()` in `snap_graph.py`).
 
 ### SNAP in CI
 
-The scheduled integration workflow runs inside `ghcr.io/lqgentner/s1bursts-snap`, built from [`containers/Dockerfile.snap`](containers/Dockerfile.snap) by `.github/workflows/container.yml`. Installing SNAP per run is slow, and the Actions cache expires after seven days — the same interval as the weekly schedule — so the toolchain is installed in a pinned image instead.
+The scheduled integration workflow runs in `ghcr.io/lqgentner/s1bursts-snap`, built from [`containers/Dockerfile.snap`](containers/Dockerfile.snap) by `.github/workflows/container.yml`, with one leg per SNAP version. The comments in both workflows explain the setup.
 
-More than one SNAP version is supported at a time, so the workflow runs a leg per version: the `legs` job holds the list, one image tag each. The first leg runs the whole suite, and the rest run `-m "integration and snap"`, because a second full leg would spend an hour re-downloading the same bursts to prove the CDSE coverage the first leg already proved. `fail-fast` is off, so a break under one version still leaves you the other version's result. Each leg checks the image's `VERSION.txt` against the version its tag claims — the tag is otherwise the only thing asserting which SNAP actually ran.
-
-Tests that invoke `gpt` carry the `snap` marker, applied by `requires_snap` in `tests/test_integration.py` together with the skip, so a new SNAP test cannot end up selected by only one of the two.
-
-To add or bump a SNAP version: run the container workflow with `snap_version` (it defaults to the Dockerfile's `ARG SNAP_VERSION`, the version treated as primary — only that one moves the `latest` tag), then add or bump the image tag in the `legs` job. A dispatch of the integration workflow can set one `snap_image` to exercise a freshly built image before its tag is pinned there.
-
-That matrix answers whether the package *runs* under each version. It does not answer whether the versions agree numerically — the SNAP assertions check band count, CRS, nodata and finiteness, not values — nor whether the output is still correct, which is what `pytest -m validation` is for. Those bounds are toolchain-agnostic (`tests/test_opera_validation.py` asserts against constants, not against the committed record), so the validation suite can be run under any supported SNAP. The committed records stay the provenance of the SNAP version in their `_toolchain`.
+To add or bump a SNAP version, run the container workflow with `snap_version` (only the Dockerfile's `ARG SNAP_VERSION` moves the `latest` tag), then add or bump the image tag in the `legs` job of `integration.yml`. A dispatch of the integration workflow can set `snap_image` to test a new image before its tag is pinned. The matrix shows whether the package runs under each version, not whether the output is correct, which only `pytest -m validation` checks.
 
 To reproduce a CI run locally:
 
@@ -179,60 +120,43 @@ docker run --rm -v "$PWD:/w" -w /w --env-file .env \
 
 ### Parity with CDSE's burst products
 
-The burst extractor reproduces the products of CDSE's burst service (the raster is byte-identical on burst 30346). The GCP rows and the footprint coordinates differ on purpose, so do not "fix" them. GCP rows follow the reference script's corrected behavior, since CDSE's are one whole burst too far (-9006 where s1bursts has -4503), and `tests/safe_conformance.py` reports it as `KNOWN DEVIATION:`. Footprint coordinates are copied as the annotation's raw text, which is what CDSE delivers, whereas the reference script's XPath `number()` loses a digit. The wide footprint, blanked manifest checksums and retained out-of-burst grid points are CDSE's behavior too. Before changing what `burst_extractor.py` outputs, run `uv run --env-file .env pytest -m integration -k ReferenceConformance` and diff against CDSE instead of reasoning from the SAFE spec.
+The burst extractor reproduces the products of CDSE's burst service. Its GCP rows and footprint coordinates differ from CDSE's or from the reference script's on purpose, so don't "fix" them: the docstrings of `burst_extractor.py`, `_build_footprint()` and `_diff_gcps()` in `tests/safe_conformance.py` give the reasons. Before changing what `burst_extractor.py` outputs, run `uv run --env-file .env pytest -m integration -k ReferenceConformance` and diff against CDSE instead of reasoning from the SAFE spec.
 
 ### Terminology and band names
 
-The area Terrain-Flattening divides beta-0 by is the **local scattering area** (the CEOS-ARD SAR PFS wording, which Small et al. call contributing area, OPERA the area normalization factor and SNAP `simulatedImage`), kept only where those are external identifiers. Each band has one snake_case name, used as the graph's target band, the GeoTIFF band description and the `LAYER_NAME` tag: RTC `gamma0` and `scattering_area`, GTC `beta0`, and `coherence`. CEOS-ARD PFS SAR v1.3.1 governs, and its Composite Backscatter product covers the LRW output. Do not rename `QA-NUM` to match item 2.21 of that standard, because the token is embedded in output filenames and the `filemanager.py` discovery regexes. The `tests/fixtures/regenerate_*_reference.py` scripts read bands by description and silently fall back to band 1 on a miss, so a band rename must be made there too.
+The area Terrain-Flattening divides beta-0 by is the **local scattering area**, the CEOS-ARD wording. Its other names (see the `resolution_weighter.py` module docstring) appear only where they are external identifiers. Each band of a per-burst or stitched product has one snake_case name, used as the graph's target band, the GeoTIFF band description and the `LAYER_NAME` tag: `gamma0` and `scattering_area`, `beta0`, `coherence`, `ifg_real` and `ifg_imag`, and `phase`. CEOS-ARD PFS SAR v1.3.1 governs, and its Composite Backscatter product covers the LRW output. Don't rename `QA-NUM` to match item 2.21 of that standard, because the token is embedded in output filenames and the `filemanager.py` discovery regexes. `read_aligned()` in `tests/raster_comparison.py` reads bands by description and silently falls back to band 1 on a miss, so check the validation code after renaming a band.
 
 ### Design decisions
 
-- **Minimal metadata in filenames.** A name contains only the identifiers a glob needs, and settings are GeoTIFF tags. One table, `_NAME_FORMATS` in `filemanager.py`, builds and parses every name, so `find()` and `get_product_path()` cannot disagree.
-- **The scattering area is stored with its backscatter**, as band 2 of every RTC GeoTIFF, never as a separate product. It is date-aligned with the acquisition by construction, and a coherence LRW composite takes it from the RTC product of the same burst and date.
-- **LRW needs RTC.** Terrain effects must be corrected before weighting, so GTC products get pass composites only. Terrain flattening happens inside the SNAP graph, with no post-processing step.
-- **No Multilook in the coherence graph.** The estimation window is the only control over the looks. A multilook after the estimator would only average coherence magnitudes.
-- **Composites are keyed by `mgrs_code`**, since they combine several footprints. Within one relative orbit and date, bursts are mosaicked at the midline of each overlap (see [Burst overlaps](#burst-overlaps)), so seams are never averaged. The orbit-date observations are then aggregated in time.
-- **The burst-ID map is optional.** Relative orbit and pass direction come from the search response or the SLC filename, so the normal workflow never opens the map. Only a hand-built burst, and the footprint of a burst found with `find(Burst)`, need it.
+- **Minimal metadata in filenames.** A name contains only the identifiers a glob needs, and settings are GeoTIFF tags. One table, `_NAME_FORMATS` in `filemanager.py`, builds and parses every name, so `find()` and `get_product_path()` can't disagree.
+- **The scattering area is stored with its backscatter**, as band 2 of every RTC GeoTIFF, never as a separate product, so it is date-aligned with the acquisition. A coherence LRW composite takes it from the RTC product of the same burst and primary date.
+- **LRW needs RTC.** Terrain effects must be corrected before weighting, so GTC products get pass composites only.
+- **The pair graphs multilook only on request.** A `Multilook` can only follow the estimator, where it reduces noise but not the bias of a small window, so the window stays the control over the looks (see `CoregisteredConfig`).
+- **Composites are keyed by `mgrs_code`**, since they combine several footprints.
 
 ### Metadata tags
 
-`product_tags.py` builds every product's tags. Its module docstring maps each tag to the CEOS-ARD metadata parameter it is named after.
+`product_tags.py` builds every product's tags, and its module docstring maps each CEOS-ARD-named tag to its metadata parameter.
 
-- **Vocabulary, not conformance.** Tag names follow the CEOS-ARD SAR specification so a reader can look a term up. Tags without a counterpart get plain descriptive names, as OPERA does. `METADATA_VOCABULARY`, identical on every product, is the only tag that refers to the specification, and it points to the vocabulary without claiming conformance: no tag key may look like a CEOS-defined field (no `CEOS_ARD_` namespace). No conformance is assessed or claimed. Items 2.2 (data mask) and 4.3 (geolocation accuracy) are known unmet Threshold requirements. `PRODUCT_FAMILY = Composite Coherence` is this package's own term, since coherence composites fall between [InSAR] 3.8 and [CB].
-- **Provenance.** `DEM` and `PROCESSING_SOFTWARE(_VERSION)` are written per burst and inherited by composites. `PIPELINE_SOFTWARE(_VERSION, _URL)` is stamped by whichever s1bursts writes the file and never inherited, because the definition of `QA-NUM` has changed between releases. `PRODUCT_LEVEL` runs L1 → L2 (burst, as OPERA's RTC-S1) → L3 (composite).
-- **The DEM is recorded by name**, the SNAP name or `GeocodingConfig.dem_name`, never by path: a path is machine-specific, so a campaign processed on two machines could not be composited. A config with an external DEM and no or a blank `dem_name` therefore fails validation.
-- **Every setting is a tag.** Every field of `RTCConfig`, `GTCConfig` and `CoherenceConfig` is recorded under the tag `_SETTING_TAGS` names for it, so a file read on its own says how it was made and the skip check can compare it. `test_every_field_has_a_tag` fails for a field without one. Only `dem_name`, recorded through `DEM`, and the computed `standard_grid_origin` are exempt. The tags have plain descriptive names and cite no CEOS-ARD item. The settings of an external DEM are written only when `dem` is a path.
-- **Every provenance field is always present**, as `N/A` (`product_tags.UNKNOWN`) when it cannot be determined, because absence is ambiguous with a file written before the tag existed. Conditional fields, such as the coherence window on a backscatter composite, are omitted instead.
-- **Inherited fields must be unanimous.** `ResolutionWeighter._input_tags` reads every input and refuses inputs that differ on a setting tag, the DEM or a known SNAP version (see [Composite inputs](#composite-inputs)), so a composite records every setting tag of its inputs, in every layer. Where inputs differ only by an undetermined SNAP version, the version and the tags that depend on it are `N/A`. Any other tag is carried forward only where all inputs agree. `COMPOSITING_PARAMETERS` is built from the arguments of the `compose_*` call, never from a configuration object.
-- **Not emitted:** decibel-stored data (a composite still tagged `BACKSCATTER_SCALING` or `CQM_SCALING = decibel` counts as made with other settings), a conversion equation on coherence or `QA-NUM`, a data-mask description of `QA-NUM`, and composite or NRB wording on a per-burst product. Backscatter bands have the unit `linear power` (the PFS wording), and dimensionless bands none. The `BACKSCATTER_CONVENTION` tag stays `Power`, as the metadata specification enumerates it.
-- **Backfilling tags.** Burst products are plain tiled GeoTIFFs and can be retagged in place, also on S3: `rasterio_open(path, "r+")` stages through `TMPDIR` and fails without a writable one, `rewrite_tiff()` holds the uncompressed raster in memory. Composites are COGs, which a metadata write would turn into plain GeoTIFFs, so regenerate them instead.
+Tag names borrow the CEOS-ARD SAR vocabulary without claiming conformance, which isn't assessed: items 2.2 (data mask) and 4.3 (geolocation accuracy) are known unmet. So no tag key may look like a CEOS-defined field (no `CEOS_ARD_` namespace), and `METADATA_VOCABULARY` is the only tag that refers to the specification. Don't emit decibel-stored data, a conversion equation on coherence or `QA-NUM`, a data-mask description of `QA-NUM`, or composite or NRB wording on a per-burst product.
+
+`_SETTING_TAGS` gives each config field a tag, and `test_every_field_has_a_tag` fails for a field without one. Every provenance tag is always written, as `N/A` (`UNKNOWN`) when it can't be determined. The DEM is recorded by name, never by path, so that a campaign processed on two machines can be composited. Composites and stitched rasters inherit `DEM`, `PROCESSING_SOFTWARE(_VERSION)` and the setting tags from inputs that must agree on them. `PIPELINE_SOFTWARE(_VERSION, _URL)` is stamped by the s1bursts that writes the file and never inherited, because the definition of `QA-NUM` has changed between releases. `COMPOSITING_PARAMETERS` is built from the arguments of the `compose_*` call, never from a config.
+
+Per-burst products are plain tiled GeoTIFFs and can be retagged in place, also on S3, where `rasterio_open(path, "r+")` needs a writable `TMPDIR`. Composites are COGs, which a metadata write turns into plain GeoTIFFs, so regenerate them instead.
 
 ### Burst overlaps
 
-Within one relative orbit and date, `_mosaic.trim` drops the darkened edge of every burst and `_mosaic.mosaic_by_orbit_date` takes each remaining pixel from the burst whose data edge is farthest from it, which puts the seam on the midline of every overlap. A burst is darker towards its own data edge in range and azimuth alike, measured at -2.4 to -8.8 dB in backscatter at the outermost pixel at the default settings, with a tail of a few tenths of a dB over 10–30 px. Taking the lowest burst ID, as before, put one burst's faded edge into every composite of that orbit.
+Within one relative orbit and date, each burst loses its darkened edge and each overlap is split at its midline, never averaged. `_mosaic.py` holds the rule for composites and stitched interferograms alike, and its module docstring, `auto_edge_trim_px()`, `edge_depth()`, `EDGE_SEARCH_MARGIN_M` and `mosaic_at_midline()` explain it, with the measurements behind it. Depth is measured along grid rows and columns, because a Euclidean distance would need a distance transform and so scipy. The trim width is recorded (`burst_edge_trim_px` in `COMPOSITING_PARAMETERS`, `BURST_EDGE_TRIM_PX` on a stitched raster), so the skip check refuses an existing product once the rule changes.
 
-The darkening happens upstream of Terrain-Correction (microwave-toolbox 13.0.0 and 14.0.0 have the same code): `Multilook` divides the look block that straddles the edge of the valid samples by the full look count, without testing for zeros (`MultilookOp.getMeanValue`), so that block is k/n too dark. The SLC's own first and last valid lines are 2.6–3.7 dB dark as well. For coherence, `Coherence` also runs before `TOPSAR-Deburst`, so its window includes the degraded samples outside the valid area. Terrain-Flattening divides pixel by pixel and adds nothing. Bilinear Terrain-Correction returns its upper-left kernel sample when one is missing, which moves the dark block about one radar pixel outward, towards far range and the last lines for backscatter.
+### Composite inputs and skipping existing products
 
-- **Depth is measured along grid rows and columns**, to the first and last finite pixel of each. Rows and columns are roughly range and azimuth, so this is the map-space analogue of SNAP's TOPSAR-Deburst (one azimuth line in the middle of the overlap) and TOPSAR-Merge (the slant-range midpoint per line), each of which cuts in one radar dimension. For the two parallel edges of an overlap strip, the distance along any fixed axis is proportional to the true distance, so the seam is exactly on the midline. Only the corners where range and azimuth overlaps meet are approximate. Euclidean distance would need a distance transform, which means scipy.
-- **The footprint is the product's own finite pixels**, not the ESA burst polygon, which ignores the kilometre-scale terrain displacement of range edges in the Alps. Holes inside it are not edges, because only the first and last finite pixel of a row or column count. Their borders are not trimmed either, since backscatter there changes gradually with the geometry towards shadow and layover rather than fading.
-- **The edge is looked for 3 km beyond the cell** (`EDGE_SEARCH_MARGIN_M` in `_mosaic`), because a cell often cuts an overlap. Depths are capped at the margin plus one pixel, which is also the depth of a run that extends to the border of the read. In an overlap no wider than twice the margin, at least one of the bursts has its edge within the margin, so its exact depth ranks against the other's, capped or not, so the rule is exact for overlaps up to 6 km. The widest measured on 80 random Alpine cells in 2023 is 4.84 km (IW2/IW3, terrain-displaced), and azimuth overlaps are about 1.8 km. Where two bursts are both capped, the tie-break decides and a warning is logged. A NaN gap that crosses the border of the read counts as an edge there, which can only matter in the same wide-overlap case. Reading a 10 km cell covers about 2.6 times its area, and each loaded burst keeps an int16 depth beside its float32 values.
-- **Ties go to the lowest `(burst_id, sub_swath)`**, whatever the input order.
-- **The scattering area follows the value's burst.** An RTC composite takes band 2 of the burst band 1 came from; a coherence composite takes it from the RTC product of the same burst and primary date, and refuses a burst some pixel comes from without one.
-- **The trim width follows the settings** (`_mosaic.auto_edge_trim_px`). Backscatter loses `2 · max(n_rg · 3.9 m, n_az · 14 m)`, two multilooked pixels. Coherence loses `max(win_rg / 2 · 3.9 m, (win_az / 2 + 1) · 14 m)`, half the window plus the dark first line. Both are divided by the grid spacing and rounded up. 3.9 m is the ground size of one 2.33 m slant-range sample at the far edge of IW1, the widest of the far edges, and 14 m is the IW azimuth line spacing. The partly valid fraction of the edge block differs from burst to burst and is in no tag, so the rule takes the worst case. Measured on one 2023 descending Alpine acquisition (bursts 140418–140421, SNAP 14), as the pixels whose bias exceeds 0.5 dB or 0.05 in coherence against an overlapping burst: RTC (5, 1) at 10 m 4 (rule 4), (2, 1) 2 (3), none 2 (3), (10, 2) 7 (8), (5, 1) at 20 m 3 (2, borderline at -0.55 dB) and at 30 m 1 (2); coherence (35, 7) 6 (7), (10, 2) 3 (3), (25, 5) 2–5 (5). SNAP 13, ascending passes, GTC, and edges at the sea or a DEM void were not measured.
-- **Over-trimming is cheap, under-trimming is not.** The trim only changes pixels no deeper burst of the same orbit and date covers, the outer edges of a data take, since overlaps are split 90 px or more inside both bursts. Too wide a trim loses a 40–100 m strip there; too narrow a one leaves a stripe 1–7 dB too dark. `burst_edge_trim=False` keeps every pixel.
-- **Recorded in `COMPOSITING_PARAMETERS`** as the number of pixels dropped (`burst_edge_trim_px=4` for RTC at the defaults on a 10 m grid), so the skip check refuses a composite trimmed another way. The pipeline version records the mosaicking rule. The skip check derives the requested width from the setting tags the existing composite inherited from its inputs, so it still reads no input.
+Inputs that would make a composite or stitched raster wrong, such as another grid, DEM, setting or known SNAP version, raise `InconsistentInputsError`. It is a `ValueError` but deliberately not a `CompositeError`, so a loop over cells stops at it, while a missing input is a `CompositeInputError` and fails only its cells. The `errors.py` module docstring and `_agreed_tags()` in `resolution_weighter.py` give the rules.
 
-### Composite inputs
+With `overwrite=False`, `settings_check.py` compares an existing product's tags with the request, and a difference, or a compared tag the file doesn't record, raises `ProductSettingsMismatchError`, which stops the batch. Per-burst products compare every setting tag and the SNAP version. Composites and stitched rasters compare only their grid and their own parameters, so a skip reads no input. Every existing product of a call is checked before the first GPT run or write, so keep that order in a new `create_*` or `compose_*` method.
 
-Differences that would make a composite wrong are refused: a CRS, pixel size or sub-pixel grid offset other than the cell's (the read window is computed in the cell's coordinates against each source's transform, so it would read the wrong pixels), a mixed DEM, mixed processing settings or SNAP versions (the composite records one of each), and a mixed polarization or coherence baseline (a composite's filename includes one of each) raise `InconsistentInputsError`. It is a `ValueError` but deliberately not a `CompositeError`: such inputs fail every cell they are given to, so a loop over cells must stop at them rather than record one failure per cell. A missing input, including an observation without a matching RTC scattering area, is a `CompositeInputError`, since it affects only the cells that observation covers.
+### Stitched interferograms
 
-An undetermined SNAP version (`N/A`) matches any, as in the skip check, while an absent version tag is a difference. A coherence LRW composite compares the RTC products that supply the scattering area of one of its observations among themselves on their settings, which come from another config than the coherence's, and with the coherence inputs on the DEM and the SNAP version. RTC products that weight no observation are not compared. Pass composites compare the inputs of every direction they build with each other, before the first write, so neither direction is written when they differ. The composite of a direction skipped as existing counts as one more input: its measurement file's setting tags, DEM and SNAP version must agree too, under the same rules, so a call cannot add a direction that disagrees with the one already on disk. Its own burst inputs are not read, since they may have been deleted. When every direction exists, nothing is built and nothing is compared.
-
-### Skipping existing products
-
-With `overwrite=False`, `settings_check.py` compares an existing product's tags with the request and raises `ProductSettingsMismatchError` on a difference. It stops the batch rather than being recorded per item, because changed settings affect every product of a call. Per-burst products compare every setting tag (`_BURST_SETTING_KEYS`), with the requested values taken from the builders that write them, so formatting cannot differ, and `PROCESSING_SOFTWARE_VERSION` with the running SNAP version. Composites compare each layer's grid with the target geobox and `COMPOSITING_PARAMETERS`, but nothing inherited, so a skip reads no input.
-
-A missing tag is a difference like any other: a file that does not record a compared setting, such as one written before s1bursts recorded it, raises rather than being skipped unchecked. Another known SNAP version raises like another setting, since SNAP 13 and 14 outputs differ. An undetermined version, recorded or running, is not compared, and neither are `COHERENCE_BIAS_CORRECTED` and `LOCAL_PHASE_RAMP_REMOVED`, which follow it. `SNAPConfig` already warns when it cannot determine the version or resolves an untested one. `PIPELINE_SOFTWARE_VERSION` is not compared. `BurstProcessor` checks all existing products before the first GPT run.
+`stitch_interferograms()` in `stitch.py` mosaics the per-burst interferograms of one orbit, polarization and pair as a composite does, and stops there. It doesn't aggregate in time, because the phases of different pairs can't be averaged, and it keeps the bursts' own grid, because an MGRS cell border would cut fringes that unwrapping needs contiguous. The name states the orbit and pair but no burst range or hash, so that `find()` can build it from orbit and dates. The bursts are recorded in `STITCHED_BURSTS` instead and compared like a setting.
 
 ## Releasing
 
@@ -249,8 +173,7 @@ API is a **patch**.
 
 The release PR moves the `## Unreleased` entries under the new version and date, and
 bumps `version` and `date-released` in [`CITATION.cff`](CITATION.cff) to match.
-`tests/test_citation.py` fails until both agree. Zenodo archives every published GitHub
-Release under the concept DOI in `CITATION.cff` and reads its metadata from that file.
+`tests/test_citation.py` fails until both agree.
 
 ## Code style guidelines
 
