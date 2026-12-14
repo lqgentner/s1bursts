@@ -750,9 +750,9 @@ class _BaseBurstCollection[TEntry]:
 
     def __add__(self, other: Self) -> Self:
         """Concatenate two collections and remove duplicates."""
-        combined_df = gpd.GeoDataFrame(
-            pd.concat([self.df, other.df], ignore_index=True),
-        )
+        # pandas 2.3 warns when concatenating an empty frame, which has float columns.
+        frames = [df for df in (self.df, other.df) if not df.empty] or [self.df]
+        combined_df = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True))
 
         return type(self)(combined_df)
 

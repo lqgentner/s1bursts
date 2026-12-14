@@ -12,6 +12,8 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 - `BurstCatalog.search()` returns an empty `BurstCollection` when no burst
   matches, instead of raising `AttributeError`.
+- Adding an empty collection with `+` no longer emits a pandas `FutureWarning`
+  under pandas 2.3.
 
 ## [0.9.0] - 2026-11-07
 
