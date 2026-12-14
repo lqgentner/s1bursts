@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
 import pytest
 import requests
 
@@ -338,6 +339,12 @@ class TestCDSEResponse:
 
         assert len(gdf) == 0
         assert "burst_id" in gdf.columns
+        # Previously every column of an empty response was float, refusing `.str` and `.dt`.
+        assert pd.api.types.is_integer_dtype(gdf["burst_id"])
+        assert pd.api.types.is_string_dtype(gdf["orbit_direction"])
+        assert str(gdf["beginning_date_time"].dt.tz) == "UTC"
+        assert gdf.crs is not None
+        assert gdf.crs.to_epsg() == 4326
 
     def test_to_geodataframe_unknown_epsg_raises(self) -> None:
         response = CDSEResponse(

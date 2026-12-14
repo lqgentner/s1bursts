@@ -201,6 +201,7 @@ _UNFILTERABLE_COLUMNS = frozenset({"geometry", "date", "date_1", "date_2"})
 
 # The CRS of every footprint.
 _WGS84 = CRS.from_epsg(4326)
+_UTC = "datetime64[ns, UTC]"
 
 # Footprint edges are densified to steps of at most this many degrees, about
 # 11 km, before they are projected, so they keep their course in the new CRS.
@@ -688,6 +689,8 @@ class _BaseBurstCollection[TEntry]:
 
     _UNIQUE_COLUMNS: ClassVar[list[str]]
     _ALL_COLUMNS: ClassVar[list[str]]
+    # Dtypes of the non-geometry columns of an empty collection, those of a search result.
+    _EMPTY_DTYPES: ClassVar[dict[str, str]]
     # Optional columns are filled with None and excluded from validation.
     _OPTIONAL_COLUMNS: ClassVar[list[str]] = []
     _ENTRY_NAME_SINGULAR: ClassVar[str]
@@ -707,10 +710,8 @@ class _BaseBurstCollection[TEntry]:
 
     def __init__(self, df: gpd.GeoDataFrame | None = None) -> None:
         if df is None:
-            df = gpd.GeoDataFrame(
-                {col: [] for col in self._ALL_COLUMNS},
-                geometry="geometry",
-            )
+            columns = {col: pd.Series(dtype=dtype) for col, dtype in self._EMPTY_DTYPES.items()}
+            df = gpd.GeoDataFrame(columns, geometry=gpd.GeoSeries(crs=_WGS84))
         self._validate_dataframe(df)
         df = df.copy()
         for col in self._OPTIONAL_COLUMNS:
@@ -978,6 +979,19 @@ class BurstCollection(_BaseBurstCollection[Burst]):
         "_lines_per_burst",
         "_samples_per_burst",
     ]
+    _EMPTY_DTYPES: ClassVar[dict[str, str]] = {
+        "burst_id": "int64",
+        "sub_swath": "str",
+        "polarization": "str",
+        "date": _UTC,
+        "abs_burst_id": "int64",
+        "cdse_id": "str",
+        "parent_product_name": "str",
+        "rel_orbit_number": "int64",
+        "pass_direction": "str",
+        "_lines_per_burst": "int64",
+        "_samples_per_burst": "int64",
+    }
     _OPTIONAL_COLUMNS: ClassVar[list[str]] = [
         "rel_orbit_number",
         "pass_direction",
@@ -1094,8 +1108,13 @@ class BurstCollection(_BaseBurstCollection[Burst]):
             if len(is_match[is_match]) == 0:
                 return gpd.GeoDataFrame()
             primary_cols = df[is_match].rename(columns=renamer_1)
-            secondary_cols = df.shift(-periods)[is_match][renamer_2.keys()]
-            secondary_cols = secondary_cols.rename(columns=renamer_2)
+            # Selected by position, since `shift` would make integer columns float.
+            secondary_rows = np.flatnonzero(is_match.to_numpy()) + periods
+            secondary_cols = (
+                df.iloc[secondary_rows][list(renamer_2)]
+                .rename(columns=renamer_2)
+                .set_axis(primary_cols.index)
+            )
             return gpd.GeoDataFrame(pd.concat([primary_cols, secondary_cols], axis=1))
 
         # Group by columns that must match for InSAR
@@ -1171,8 +1190,6 @@ class BurstCollection(_BaseBurstCollection[Burst]):
         BurstCollection
             New BurstCollection instance.
         """
-        if len(response) == 0:
-            return cls()
         cdse_df = response.to_geodataframe()
 
         # Map CDSE column names to Burst field names
@@ -1311,6 +1328,21 @@ class BurstPairCollection(_BaseBurstCollection[BurstPair]):
         "rel_orbit_number",
         "pass_direction",
     ]
+    _EMPTY_DTYPES: ClassVar[dict[str, str]] = {
+        "burst_id": "int64",
+        "sub_swath": "str",
+        "polarization": "str",
+        "date_1": _UTC,
+        "date_2": _UTC,
+        "abs_burst_id_1": "int64",
+        "abs_burst_id_2": "int64",
+        "cdse_id_1": "str",
+        "cdse_id_2": "str",
+        "parent_product_name_1": "str",
+        "parent_product_name_2": "str",
+        "rel_orbit_number": "int64",
+        "pass_direction": "str",
+    }
     # Footprint overrides propagated from CDSE (shared by both bursts of a pair);
     # optional so raw-dataframe callers need not supply them.
     _OPTIONAL_COLUMNS: ClassVar[list[str]] = ["rel_orbit_number", "pass_direction"]

@@ -35,33 +35,36 @@ TIMEOUT_DEFAULT = 30
 MAX_PAGE_SIZE = 1000
 """Largest ``$top`` the CDSE catalog honours per request, and so the most one search returns."""
 
-_RESPONSE_COLS_KEEP = [
-    "Id",
-    "Name",
-    "S3Path",
-    "ParentProductId",
-    "ParentProductName",
-    "ByteOffset",
-    "BurstId",
-    "AbsoluteBurstId",
-    "AzimuthTime",
-    "AzimuthAnxTime",
-    "ParentProductType",
-    "SwathIdentifier",
-    "RelativeOrbitNumber",
-    "OrbitDirection",
-    "PlatformSerialIdentifier",
-    "PolarisationChannels",
-    "OperationalMode",
-    "DatatakeID",
-    "Lines",
-    "LinesPerBurst",
-    "SamplesPerBurst",
-    "BeginningDateTime",
-    "EndingDateTime",
-]
+_UTC = "datetime64[ns, UTC]"
+# The columns kept from a search response, with the dtypes an empty response
+# gets: with no rows, pandas cannot infer them and would make every column float.
+_RESPONSE_COLS_KEEP: dict[str, str] = {
+    "Id": "str",
+    "Name": "str",
+    "S3Path": "str",
+    "ParentProductId": "str",
+    "ParentProductName": "str",
+    "ByteOffset": "int64",
+    "BurstId": "int64",
+    "AbsoluteBurstId": "int64",
+    "AzimuthTime": _UTC,
+    "AzimuthAnxTime": "float64",
+    "ParentProductType": "str",
+    "SwathIdentifier": "str",
+    "RelativeOrbitNumber": "int64",
+    "OrbitDirection": "str",
+    "PlatformSerialIdentifier": "str",
+    "PolarisationChannels": "str",
+    "OperationalMode": "str",
+    "DatatakeID": "int64",
+    "Lines": "int64",
+    "LinesPerBurst": "int64",
+    "SamplesPerBurst": "int64",
+    "BeginningDateTime": _UTC,
+    "EndingDateTime": _UTC,
+}
 _FOOTPRINT_COL = "Footprint"
-_DATE_COLS = ["BeginningDateTime", "EndingDateTime", "AzimuthTime"]
+_DATE_COLS = [col for col, dtype in _RESPONSE_COLS_KEEP.items() if dtype == _UTC]
 
 logger = logging.getLogger(__name__)
 
@@ -392,8 +395,11 @@ class CDSEResponse:
             # pandas 2.3 cannot build a GeoSeries from a "string"-dtype column.
             geometry = gpd.GeoSeries.from_wkt(extracted[1].to_numpy(dtype=object), crs=EPSG_WGS84)
 
-        df_results = df_results.reindex(columns=_RESPONSE_COLS_KEEP)
-        df_results[_DATE_COLS] = df_results[_DATE_COLS].apply(pd.to_datetime)
+        df_results = df_results.reindex(columns=list(_RESPONSE_COLS_KEEP))
+        if df_results.empty:
+            df_results = df_results.astype(_RESPONSE_COLS_KEEP)
+        else:
+            df_results[_DATE_COLS] = df_results[_DATE_COLS].apply(pd.to_datetime)
         gdf = gpd.GeoDataFrame(df_results, geometry=geometry, crs=EPSG_WGS84)
         return clean_names(gdf, case_type="snake")
 
