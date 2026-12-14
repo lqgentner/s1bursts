@@ -315,6 +315,8 @@ class TestCDSEResponse:
         assert gdf.crs is not None
         assert gdf.crs.to_epsg() == 4326
         assert gdf.geometry.iloc[0].bounds == (7.0, 46.0, 8.0, 47.0)
+        # pandas 3 would infer the resolution from the precision of the strings.
+        assert str(gdf["beginning_date_time"].dtype) == "datetime64[ns, UTC]"
 
     def test_to_geodataframe_parses_multipolygon(self) -> None:
         """Bursts crossing the antimeridian come back as MULTIPOLYGON."""
@@ -342,7 +344,7 @@ class TestCDSEResponse:
         # Previously every column of an empty response was float, refusing `.str` and `.dt`.
         assert pd.api.types.is_integer_dtype(gdf["burst_id"])
         assert pd.api.types.is_string_dtype(gdf["orbit_direction"])
-        assert str(gdf["beginning_date_time"].dt.tz) == "UTC"
+        assert str(gdf["beginning_date_time"].dtype) == "datetime64[ns, UTC]"
         assert gdf.crs is not None
         assert gdf.crs.to_epsg() == 4326
 

@@ -25,6 +25,7 @@ from s1bursts.burstmap import (
     create_s1_orbit_number_lut,
     create_s1_pass_direction_lut,
 )
+from s1bursts.cdse import _UTC
 from s1bursts.errors import BurstNotInMapError, NoUTMZoneError
 
 if TYPE_CHECKING:
@@ -201,7 +202,6 @@ _UNFILTERABLE_COLUMNS = frozenset({"geometry", "date", "date_1", "date_2"})
 
 # The CRS of every footprint.
 _WGS84 = CRS.from_epsg(4326)
-_UTC = "datetime64[ns, UTC]"
 
 # Footprint edges are densified to steps of at most this many degrees, about
 # 11 km, before they are projected, so they keep their course in the new CRS.
@@ -751,7 +751,8 @@ class _BaseBurstCollection[TEntry]:
 
     def __add__(self, other: Self) -> Self:
         """Concatenate two collections and remove duplicates."""
-        # pandas 2.3 warns when concatenating an empty frame, which has float columns.
+        # An empty operand, such as an empty slice of a hand-built collection, may
+        # have other dtypes than the other, and adds no rows to it.
         frames = [df for df in (self.df, other.df) if not df.empty] or [self.df]
         combined_df = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True))
 

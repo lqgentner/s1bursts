@@ -35,6 +35,8 @@ TIMEOUT_DEFAULT = 30
 MAX_PAGE_SIZE = 1000
 """Largest ``$top`` the CDSE catalog honours per request, and so the most one search returns."""
 
+# The dtype of every date column, of search results and of empty collections alike.
+# pandas 3 would infer the resolution from each response's strings.
 _UTC = "datetime64[ns, UTC]"
 # The columns kept from a search response, with the dtypes an empty response
 # gets: with no rows, pandas cannot infer them and would make every column float.
@@ -399,7 +401,9 @@ class CDSEResponse:
         if df_results.empty:
             df_results = df_results.astype(_RESPONSE_COLS_KEEP)
         else:
-            df_results[_DATE_COLS] = df_results[_DATE_COLS].apply(pd.to_datetime)
+            df_results[_DATE_COLS] = (
+                df_results[_DATE_COLS].apply(pd.to_datetime, utc=True).astype(_UTC)
+            )
         gdf = gpd.GeoDataFrame(df_results, geometry=geometry, crs=EPSG_WGS84)
         return clean_names(gdf, case_type="snake")
 

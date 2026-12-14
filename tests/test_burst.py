@@ -276,7 +276,7 @@ class TestFromCdseResponse:
             (BurstPairCollection(), pairs),
             (empty_search.find_pairs(baseline=12), pairs),
         ]:
-            assert _column_kinds(empty.df) == _column_kinds(full.df)
+            assert empty.df.dtypes.to_dict() == full.df.dtypes.to_dict()
             assert empty.df.crs == full.df.crs
 
     def test_empty_dtypes_cover_every_column(self) -> None:
@@ -292,14 +292,7 @@ class TestFromCdseResponse:
         combined = operands[0] + operands[1]
 
         assert list(combined) == list(bursts)
-        assert _column_kinds(combined.df) == _column_kinds(bursts.df)
-
-
-def _column_kinds(df: pd.DataFrame) -> dict[str, str]:
-    """Return each column's dtype kind, with the time zone of a datetime column."""
-    return {
-        str(col): f"{dtype.kind}{getattr(dtype, 'tz', '')}" for col, dtype in df.dtypes.items()
-    }
+        assert combined.df.dtypes.to_dict() == bursts.df.dtypes.to_dict()
 
 
 class TestBurstPair:
