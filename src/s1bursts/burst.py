@@ -25,6 +25,7 @@ from s1bursts.burstmap import (
     create_s1_orbit_number_lut,
     create_s1_pass_direction_lut,
 )
+from s1bursts.cdse import _UTC
 from s1bursts.errors import BurstNotInMapError, NoUTMZoneError
 
 if TYPE_CHECKING:
@@ -688,6 +689,8 @@ class _BaseBurstCollection[TEntry]:
 
     _UNIQUE_COLUMNS: ClassVar[list[str]]
     _ALL_COLUMNS: ClassVar[list[str]]
+    # Dtypes of the non-geometry columns of an empty collection, those of a search result.
+    _EMPTY_DTYPES: ClassVar[dict[str, str]]
     # Optional columns are filled with None and excluded from validation.
     _OPTIONAL_COLUMNS: ClassVar[list[str]] = []
     _ENTRY_NAME_SINGULAR: ClassVar[str]
@@ -707,10 +710,8 @@ class _BaseBurstCollection[TEntry]:
 
     def __init__(self, df: gpd.GeoDataFrame | None = None) -> None:
         if df is None:
-            df = gpd.GeoDataFrame(
-                {col: [] for col in self._ALL_COLUMNS},
-                geometry="geometry",
-            )
+            columns = {col: pd.Series(dtype=dtype) for col, dtype in self._EMPTY_DTYPES.items()}
+            df = gpd.GeoDataFrame(columns, geometry=gpd.GeoSeries(crs=_WGS84))
         self._validate_dataframe(df)
         df = df.copy()
         for col in self._OPTIONAL_COLUMNS:
@@ -750,9 +751,10 @@ class _BaseBurstCollection[TEntry]:
 
     def __add__(self, other: Self) -> Self:
         """Concatenate two collections and remove duplicates."""
-        combined_df = gpd.GeoDataFrame(
-            pd.concat([self.df, other.df], ignore_index=True),
-        )
+        # An empty operand, such as an empty slice of a hand-built collection, may
+        # have other dtypes than the other, and adds no rows to it.
+        frames = [df for df in (self.df, other.df) if not df.empty] or [self.df]
+        combined_df = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True))
 
         return type(self)(combined_df)
 
@@ -978,6 +980,19 @@ class BurstCollection(_BaseBurstCollection[Burst]):
         "_lines_per_burst",
         "_samples_per_burst",
     ]
+    _EMPTY_DTYPES: ClassVar[dict[str, str]] = {
+        "burst_id": "int64",
+        "sub_swath": "str",
+        "polarization": "str",
+        "date": _UTC,
+        "abs_burst_id": "int64",
+        "cdse_id": "str",
+        "parent_product_name": "str",
+        "rel_orbit_number": "int64",
+        "pass_direction": "str",
+        "_lines_per_burst": "int64",
+        "_samples_per_burst": "int64",
+    }
     _OPTIONAL_COLUMNS: ClassVar[list[str]] = [
         "rel_orbit_number",
         "pass_direction",
@@ -1094,8 +1109,13 @@ class BurstCollection(_BaseBurstCollection[Burst]):
             if len(is_match[is_match]) == 0:
                 return gpd.GeoDataFrame()
             primary_cols = df[is_match].rename(columns=renamer_1)
-            secondary_cols = df.shift(-periods)[is_match][renamer_2.keys()]
-            secondary_cols = secondary_cols.rename(columns=renamer_2)
+            # Selected by position, since `shift` would make integer columns float.
+            secondary_rows = np.flatnonzero(is_match.to_numpy()) + periods
+            secondary_cols = (
+                df.iloc[secondary_rows][list(renamer_2)]
+                .rename(columns=renamer_2)
+                .set_axis(primary_cols.index)
+            )
             return gpd.GeoDataFrame(pd.concat([primary_cols, secondary_cols], axis=1))
 
         # Group by columns that must match for InSAR
@@ -1171,7 +1191,6 @@ class BurstCollection(_BaseBurstCollection[Burst]):
         BurstCollection
             New BurstCollection instance.
         """
-        # Get the GeoDataFrame from the response
         cdse_df = response.to_geodataframe()
 
         # Map CDSE column names to Burst field names
@@ -1310,6 +1329,21 @@ class BurstPairCollection(_BaseBurstCollection[BurstPair]):
         "rel_orbit_number",
         "pass_direction",
     ]
+    _EMPTY_DTYPES: ClassVar[dict[str, str]] = {
+        "burst_id": "int64",
+        "sub_swath": "str",
+        "polarization": "str",
+        "date_1": _UTC,
+        "date_2": _UTC,
+        "abs_burst_id_1": "int64",
+        "abs_burst_id_2": "int64",
+        "cdse_id_1": "str",
+        "cdse_id_2": "str",
+        "parent_product_name_1": "str",
+        "parent_product_name_2": "str",
+        "rel_orbit_number": "int64",
+        "pass_direction": "str",
+    }
     # Footprint overrides propagated from CDSE (shared by both bursts of a pair);
     # optional so raw-dataframe callers need not supply them.
     _OPTIONAL_COLUMNS: ClassVar[list[str]] = ["rel_orbit_number", "pass_direction"]

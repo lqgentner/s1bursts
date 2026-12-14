@@ -213,23 +213,30 @@ class TestBurst:
 
 class TestFromCdseResponse:
     @staticmethod
-    def _response(rel_orbit: int = 88, direction: str = "DESCENDING") -> CDSEResponse:
-        value = {
-            "Id": "some-id",
-            "Name": "some-name",
-            "Footprint": "SRID=4326;POLYGON ((7 46, 8 46, 8 47, 7 47, 7 46))",
-            "BurstId": BURST_ID,
-            "AbsoluteBurstId": 123456,
-            "SwathIdentifier": "IW1",
-            "PolarisationChannels": "VV",
-            "ParentProductName": "S1A_IW_SLC__1SDV",
-            "BeginningDateTime": "2022-01-01T05:00:00.000Z",
-            "EndingDateTime": "2022-01-01T05:00:03.000Z",
-            "AzimuthTime": "2022-01-01T05:00:01.000Z",
-            "RelativeOrbitNumber": rel_orbit,
-            "OrbitDirection": direction,
-        }
-        return CDSEResponse(context="$metadata#Bursts", value=[value], count=1)
+    def _response(
+        rel_orbit: int = 88,
+        direction: str = "DESCENDING",
+        days: Iterable[int] = (1,),
+    ) -> CDSEResponse:
+        value = [
+            {
+                "Id": f"some-id-{day}",
+                "Name": "some-name",
+                "Footprint": "SRID=4326;POLYGON ((7 46, 8 46, 8 47, 7 47, 7 46))",
+                "BurstId": BURST_ID,
+                "AbsoluteBurstId": 123456,
+                "SwathIdentifier": "IW1",
+                "PolarisationChannels": "VV",
+                "ParentProductName": "S1A_IW_SLC__1SDV",
+                "BeginningDateTime": f"2022-01-{day:02d}T05:00:00.000Z",
+                "EndingDateTime": f"2022-01-{day:02d}T05:00:03.000Z",
+                "AzimuthTime": f"2022-01-{day:02d}T05:00:01.000Z",
+                "RelativeOrbitNumber": rel_orbit,
+                "OrbitDirection": direction,
+            }
+            for day in days
+        ]
+        return CDSEResponse(context="$metadata#Bursts", value=value, count=len(value))
 
     def test_propagates_cdse_metadata_without_lut(self) -> None:
         """Orbit, pass direction and geometry from a CDSE search never hit the burst-map LUT."""
@@ -243,6 +250,49 @@ class TestFromCdseResponse:
             assert burst.rel_orbit_number == 88
             assert burst.pass_direction == "Descending"
             assert burst.geometry.bounds == (7.0, 46.0, 8.0, 47.0)
+
+    def test_empty_response_gives_an_empty_collection(self) -> None:
+        # Previously raised AttributeError: the empty response has float-dtype columns.
+        empty = CDSEResponse(context="$metadata#Bursts", value=[], count=0)
+
+        collection = BurstCollection.from_cdse_response(empty)
+
+        assert len(collection) == 0
+        assert collection.df.date.dt.month.empty
+        combined = collection + BurstCollection.from_cdse_response(self._response())
+        assert len(combined) == 1
+
+    def test_empty_collections_have_the_columns_of_a_search_result(self) -> None:
+        bursts = BurstCollection.from_cdse_response(self._response(days=(1, 13)))
+        pairs = bursts.find_pairs(baseline=12)
+        empty_search = BurstCollection.from_cdse_response(
+            CDSEResponse(context="$metadata#Bursts", value=[], count=0),
+        )
+        assert len(pairs) == 1
+
+        for empty, full in [
+            (empty_search, bursts),
+            (BurstCollection(), bursts),
+            (BurstPairCollection(), pairs),
+            (empty_search.find_pairs(baseline=12), pairs),
+        ]:
+            assert empty.df.dtypes.to_dict() == full.df.dtypes.to_dict()
+            assert empty.df.crs == full.df.crs
+
+    def test_empty_dtypes_cover_every_column(self) -> None:
+        for cls in (BurstCollection, BurstPairCollection):
+            columns = [col for col in cls._ALL_COLUMNS if col != "geometry"]
+            assert list(cls._EMPTY_DTYPES) == columns
+
+    @pytest.mark.parametrize("empty_first", [True, False])
+    def test_adding_an_empty_collection_keeps_the_other(self, *, empty_first: bool) -> None:
+        bursts = BurstCollection.from_cdse_response(self._response())
+        operands = (BurstCollection(), bursts) if empty_first else (bursts, BurstCollection())
+
+        combined = operands[0] + operands[1]
+
+        assert list(combined) == list(bursts)
+        assert combined.df.dtypes.to_dict() == bursts.df.dtypes.to_dict()
 
 
 class TestBurstPair:

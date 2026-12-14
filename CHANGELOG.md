@@ -8,6 +8,17 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 ## [Unreleased]
 
+### Fixed
+
+- `BurstCatalog.search()` returns an empty `BurstCollection` when no burst
+  matches, instead of raising `AttributeError`.
+- Empty collections and the result of `CDSEResponse.to_geodataframe()` for an
+  empty response have the column types and CRS of a non-empty result.
+- The `abs_burst_id_2` column of a `BurstPairCollection` is an integer, as
+  `abs_burst_id_1` is, rather than a float.
+- Adding an empty collection with `+` no longer emits a pandas `FutureWarning`
+  under pandas 2.3.
+
 ## [0.9.0] - 2026-11-07
 
 Composites now join bursts at the midline of their overlap, without their
