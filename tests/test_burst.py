@@ -244,6 +244,16 @@ class TestFromCdseResponse:
             assert burst.pass_direction == "Descending"
             assert burst.geometry.bounds == (7.0, 46.0, 8.0, 47.0)
 
+    def test_empty_response_gives_an_empty_collection(self) -> None:
+        # Previously raised AttributeError: the empty response has float-dtype columns.
+        empty = CDSEResponse(context="$metadata#Bursts", value=[], count=0)
+
+        collection = BurstCollection.from_cdse_response(empty)
+
+        assert len(collection) == 0
+        combined = collection + BurstCollection.from_cdse_response(self._response())
+        assert len(combined) == 1
+
 
 class TestBurstPair:
     def test_valid_pair(self) -> None:

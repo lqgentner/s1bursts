@@ -1171,7 +1171,8 @@ class BurstCollection(_BaseBurstCollection[Burst]):
         BurstCollection
             New BurstCollection instance.
         """
-        # Get the GeoDataFrame from the response
+        if len(response) == 0:
+            return cls()
         cdse_df = response.to_geodataframe()
 
         # Map CDSE column names to Burst field names

@@ -8,6 +8,11 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 ## [Unreleased]
 
+### Fixed
+
+- `BurstCatalog.search()` returns an empty `BurstCollection` when no burst
+  matches, instead of raising `AttributeError`.
+
 ## [0.9.0] - 2026-11-07
 
 Composites now join bursts at the midline of their overlap, without their
