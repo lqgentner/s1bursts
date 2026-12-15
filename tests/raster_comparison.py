@@ -113,6 +113,8 @@ def read_aligned(
                 round((top - bottom) / res_y),
             )
 
+        # A band name that matches no description also falls back to band 1, so
+        # a band rename must be made in the regenerate_*_reference.py callers.
         def band_index(src: rasterio.DatasetReader) -> int:
             names = list(src.descriptions)
             return names.index(band_name) + 1 if band_name in names else 1

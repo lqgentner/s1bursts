@@ -99,6 +99,8 @@ class Layer(StrEnum):
 
     MEASUREMENT = "MEASUREMENT"
     """The composite's values: backscatter or coherence."""
+    # Not renamed after CEOS-ARD PFS SAR v1.3.1 item 2.21: the token is part of
+    # file names and of the discovery patterns in filemanager.py.
     QA_NUM = "QA-NUM"
     """Number of input products contributing to each composite pixel.
 

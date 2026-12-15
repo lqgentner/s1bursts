@@ -13,6 +13,10 @@ et al., the area normalization factor (ANF) of OPERA, and the
 it as the ``scattering_area`` band of every RTC product. ``A = 1`` is a facet
 at 45° local incidence; flat terrain has ``A = cot(θ)`` at incidence angle
 ``θ``, about 1.0 to 1.7 across the IW swath.
+
+Terrain effects must be corrected before acquisitions are weighted, so only RTC
+backscatter and coherence (weighted by the RTC product of the same burst and
+primary date) get LRW composites. GTC products get pass composites only.
 """
 
 from __future__ import annotations

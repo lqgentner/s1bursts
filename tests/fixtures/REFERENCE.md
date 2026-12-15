@@ -114,6 +114,10 @@ HyP3 is about 0.18 higher at the median in both scenes. Its Mojave values are ne
 
 Coherence values and thresholds cannot be transferred directly between the two products. Their spatial ordering can be compared only when the HyP3 reference has enough variation.
 
+## Choosing a reference
+
+s1ard is built on SNAP, so a comparison against it would be circular.
+
 ## Regenerating a record
 
 **Regenerate every scene after a toolchain change.** Each record states one `_toolchain` block for the scenes in it, so regenerating one scene under a different SNAP, Java or package version would claim the untouched scenes were measured with that toolchain too. Both scripts measure the toolchain before they start and refuse a single-scene run that would move it, naming the entries that changed.

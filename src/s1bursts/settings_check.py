@@ -4,7 +4,8 @@ File names carry no processing settings, so a product made with other settings
 has the same name as the requested one. Before a ``create_*`` or ``compose_*``
 call returns an existing product unchanged, it reads the settings the file
 records in its tags and raises ``ProductSettingsMismatchError`` where they
-differ from the request or are not recorded at all.
+differ from the request or are not recorded at all. docs/design/composites.md
+gives the rules.
 """
 
 from __future__ import annotations
