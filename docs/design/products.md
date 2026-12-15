@@ -13,7 +13,7 @@
 
 The area Terrain-Flattening divides beta-0 by is the **local scattering area** (the CEOS-ARD SAR PFS wording, which Small et al. call contributing area, OPERA the area normalization factor and SNAP `simulatedImage`), kept only where those are external identifiers.
 
-Each band has one snake_case name, used as the graph's target band, the GeoTIFF band description and the `LAYER_NAME` tag: RTC `gamma0` and `scattering_area`, GTC `beta0`, and `coherence`. The `tests/fixtures/regenerate_*_reference.py` scripts read bands by description and silently fall back to band 1 on a miss, so a band rename must be made there too.
+Each band has one snake_case name, used as the graph's target band, the GeoTIFF band description and the `LAYER_NAME` tag: RTC `gamma0` and `scattering_area`, GTC `beta0`, and `coherence`. The `tests/fixtures/regenerate_*_reference.py` scripts read bands by description and raise on a miss, so a band rename must be made there too.
 
 CEOS-ARD PFS SAR v1.3.1 governs, and its Composite Backscatter product covers the LRW output. Do not rename `QA-NUM` to match item 2.21 of that standard, because the token is embedded in output filenames and the `filemanager.py` discovery regexes.
 

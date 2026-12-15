@@ -51,13 +51,44 @@ def _grid_offsets(
     return offset_x, offset_y
 
 
+type Band = str | int
+"""A band, by its description or by its 1-based index."""
+
+
+def _band_index(src: rasterio.DatasetReader, band: Band) -> int:
+    """1-based index of ``band`` in ``src``.
+
+    Raises
+    ------
+    ValueError
+        If ``src`` has no band with that index, or not exactly one band with
+        that description.
+    """
+    if isinstance(band, int):
+        if not 1 <= band <= src.count:
+            msg = f"{src.name} has no band {band}; it has {src.count}"
+            raise ValueError(msg)
+        return band
+    matches = src.descriptions.count(band)
+    if matches != 1:
+        problem = "no band" if matches == 0 else f"{matches} bands"
+        msg = (
+            f"{src.name} has {problem} described as {band!r}; "
+            f"its band descriptions are {src.descriptions}"
+        )
+        raise ValueError(msg)
+    return src.descriptions.index(band) + 1
+
+
 def read_aligned(
     path_a: Path,
     path_b: Path,
-    band_name: str,
-    companions: Sequence[Path] = (),
+    *,
+    band_a: Band,
+    band_b: Band,
+    companions: Sequence[tuple[Path, Band]] = (),
 ) -> tuple[np.ndarray, np.ndarray, list[np.ndarray], dict[str, Any]]:
-    """Read a band from two rasters over their shared geographic extent.
+    """Read one band from each of two rasters over their shared geographic extent.
 
     Products of the same burst from different processors have different extents
     *and* different origins, so cropping both from ``(0, 0)`` compares pixels
@@ -69,17 +100,18 @@ def read_aligned(
     ----------
     path_a, path_b : pathlib.Path
         Rasters to compare. They must share a CRS and resolution.
-    band_name : str
-        Band description to read. Falls back to the first band for writers that
-        set no descriptions, such as the single-band GeoTIFFs both reference
-        products ship.
-    companions : sequence of pathlib.Path, optional
-        Further rasters to read -- a layover/shadow mask, say -- over the window
-        ``path_a`` and ``path_b`` share rather than over one of their own. A
-        companion windowed on its own extent only lines up with the compared
-        arrays while its bounds match theirs exactly, and a mask applied one
-        pixel out is precisely the error these comparisons exist to detect. Each
-        must be on the same grid and cover the shared window.
+    band_a, band_b : str or int
+        Band of ``path_a`` and of ``path_b`` to read, by its description or by
+        its 1-based index. A raster that sets no band descriptions, such as a
+        HyP3 coherence GeoTIFF, can only be read by index.
+    companions : sequence of (pathlib.Path, str or int), optional
+        Further rasters to read -- a layover/shadow mask, say -- each with the
+        band to read from it, over the window ``path_a`` and ``path_b`` share
+        rather than over one of their own. A companion windowed on its own
+        extent only lines up with the compared arrays while its bounds match
+        theirs exactly, and a mask applied one pixel out is precisely the error
+        these comparisons exist to detect. Each must be on the same grid and
+        cover the shared window.
 
     Returns
     -------
@@ -91,7 +123,8 @@ def read_aligned(
     ------
     ValueError
         If the rasters differ in CRS or resolution, sit on incompatible grids,
-        do not overlap, or a companion does not cover the shared window.
+        do not overlap, or a companion does not cover the shared window, or if
+        a raster has no band with the requested description or index.
     """
     with rasterio.open(path_a) as src_a, rasterio.open(path_b) as src_b:
         offset_x, offset_y = _grid_offsets(src_a, src_b)
@@ -113,17 +146,12 @@ def read_aligned(
                 round((top - bottom) / res_y),
             )
 
-        # A band name that matches no description also falls back to band 1, so
-        # a band rename must be made in the regenerate_*_reference.py callers.
-        def band_index(src: rasterio.DatasetReader) -> int:
-            names = list(src.descriptions)
-            return names.index(band_name) + 1 if band_name in names else 1
+        def read_shared(src: rasterio.DatasetReader, band: Band) -> np.ndarray:
+            index = _band_index(src, band)
+            return src.read(index, window=shared_window(src)).astype("float64")
 
-        def read_shared(src: rasterio.DatasetReader) -> np.ndarray:
-            return src.read(band_index(src), window=shared_window(src)).astype("float64")
-
-        array_a = read_shared(src_a)
-        array_b = read_shared(src_b)
+        array_a = read_shared(src_a, band_a)
+        array_b = read_shared(src_b, band_b)
         alignment = {
             "x_offset_px": round(offset_x),
             "y_offset_px": round(offset_y),
@@ -131,7 +159,7 @@ def read_aligned(
         }
 
         extras: list[np.ndarray] = []
-        for path in companions:
+        for path, band in companions:
             with rasterio.open(path) as src:
                 _grid_offsets(src_a, src)
                 # `read` clips a window to the dataset rather than refusing it,
@@ -149,7 +177,7 @@ def read_aligned(
                         f"{path_a.name} and {path_b.name}"
                     )
                     raise ValueError(msg)
-                extras.append(read_shared(src))
+                extras.append(read_shared(src, band))
 
     return array_a, array_b, extras, alignment
 

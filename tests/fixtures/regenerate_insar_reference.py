@@ -420,7 +420,7 @@ def compare_scene(
     _check_projection(coherence, scene)
 
     ours_path = process(scene, work)
-    ours, theirs, _, alignment = read_aligned(ours_path, coherence, "coherence")
+    ours, theirs, _, alignment = read_aligned(ours_path, coherence, band_a="coherence", band_b=1)
     valid = valid_mask(ours, theirs)
 
     baseline = date.fromisoformat(scene.secondary_date) - date.fromisoformat(scene.reference_date)
