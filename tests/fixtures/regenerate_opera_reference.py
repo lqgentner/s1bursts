@@ -64,6 +64,10 @@ RECORD_PATH = Path(__file__).parent / "opera_reference.json"
 PER_ACQUISITION_LEVEL = "RTC"
 STATIC_LEVEL = "RTC-STATIC"
 
+# Band description of the layover/shadow mask in both granules. The other
+# layers are read by their own descriptions too, so a misrouted file raises.
+OPERA_MASK_BAND = "Mask Layer"
+
 
 def processing_config() -> RTCConfig:
     """Graph configuration every scene is processed with."""
@@ -255,8 +259,9 @@ def compare_scene(scene: Scene, work: Path, session: ASFSession) -> dict[str, An
         ours, theirs, (mask,), alignment = read_aligned(
             ours_path,
             opera_tif,
-            "gamma0",
-            companions=(acquisition_mask,),
+            band_a="gamma0",
+            band_b=f"RTC-S1 {polarization} Backscatter",
+            companions=((acquisition_mask, OPERA_MASK_BAND),),
         )
         # OPERA's mask: 0 = clear, 1/2/3 = shadow/layover, 255 = nodata.
         clear = (mask == 0) & np.isfinite(ours) & np.isfinite(theirs)
@@ -276,8 +281,9 @@ def compare_scene(scene: Scene, work: Path, session: ASFSession) -> dict[str, An
     ours, theirs, (mask,), alignment = read_aligned(
         ours_path,
         files["static:rtc_anf_gamma0_to_beta0.tif"],
-        "scattering_area",
-        companions=(files["static:mask.tif"],),
+        band_a="scattering_area",
+        band_b="RTC Area Normalization Factor Gamma0 to Beta0",
+        companions=((files["static:mask.tif"], OPERA_MASK_BAND),),
     )
     clear = (mask == 0) & np.isfinite(ours) & np.isfinite(theirs)
 

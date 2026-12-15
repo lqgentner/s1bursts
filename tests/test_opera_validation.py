@@ -33,7 +33,7 @@ from tests.raster_comparison import read_aligned
 from tests.validation_toolchain import workdir
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 # Contract bounds. Deliberately looser than the measured values: they state what
 # must be true of any correct build, not what this particular SNAP produced.
@@ -105,6 +105,25 @@ def _write_raster(
     }
     with rasterio.open(path, "w", **profile) as dst:
         dst.write(np.ones((size, size), dtype="float32") if values is None else values, 1)
+    return path
+
+
+def _write_bands(path: Path, values: Sequence[float], descriptions: Sequence[str | None]) -> Path:
+    """Write a constant 4 x 4 band per value, with the given band descriptions."""
+    profile = {
+        "driver": "GTiff",
+        "height": 4,
+        "width": 4,
+        "count": len(values),
+        "dtype": "float32",
+        "crs": "EPSG:32632",
+        "transform": from_origin(0.0, 40.0, 10.0, 10.0),
+    }
+    with rasterio.open(path, "w", **profile) as dst:
+        for band, (value, description) in enumerate(zip(values, descriptions, strict=True), 1):
+            dst.write(np.full((4, 4), value, dtype="float32"), band)
+            if description is not None:
+                dst.set_band_description(band, description)
     return path
 
 
@@ -222,7 +241,7 @@ class TestComparisonHelpers:
         write(offset, 5.0)  # half a pixel
 
         with pytest.raises(ValueError, match="not on a common grid"):
-            read_aligned(aligned, offset, "whatever")
+            read_aligned(aligned, offset, band_a=1, band_b=1)
 
     def test_a_companion_is_windowed_with_the_pair_it_describes(self, tmp_path: Path) -> None:
         """A mask on its own extent would index different ground than the data.
@@ -239,7 +258,13 @@ class TestComparisonHelpers:
         flag[1, 1] = 1.0
         mask = _write_raster(tmp_path / "mask.tif", origin=(10.0, 90.0), size=9, values=flag)
 
-        array_a, array_b, (companion,), _ = read_aligned(ours, theirs, "whatever", (mask,))
+        array_a, array_b, (companion,), _ = read_aligned(
+            ours,
+            theirs,
+            band_a=1,
+            band_b=1,
+            companions=((mask, 1),),
+        )
 
         assert array_a.shape == array_b.shape == companion.shape == (6, 6)
         assert companion[0, 0] == 1.0
@@ -252,7 +277,60 @@ class TestComparisonHelpers:
         short = _write_raster(tmp_path / "short.tif", origin=(0.0, 100.0), size=4)
 
         with pytest.raises(ValueError, match="does not cover the extent"):
-            read_aligned(ours, theirs, "whatever", (short,))
+            read_aligned(ours, theirs, band_a=1, band_b=1, companions=((short, 1),))
+
+    def test_each_raster_is_read_from_the_band_requested_for_it(self, tmp_path: Path) -> None:
+        """A band is selected per raster, by description or by 1-based index."""
+        ours = _write_bands(tmp_path / "ours.tif", [1.0, 2.0], ["gamma0", "scattering_area"])
+        theirs = _write_bands(tmp_path / "theirs.tif", [3.0, 4.0], [None, None])
+        mask = _write_bands(tmp_path / "mask.tif", [5.0, 6.0], ["shadow", "layover"])
+
+        array_a, array_b, (companion,), _ = read_aligned(
+            ours,
+            theirs,
+            band_a="scattering_area",
+            band_b=2,
+            companions=((mask, "layover"),),
+        )
+
+        assert (array_a == 2.0).all()
+        assert (array_b == 4.0).all()
+        assert (companion == 6.0).all()
+
+    @pytest.mark.parametrize(
+        ("band_a", "band_b", "companion_band", "match"),
+        [
+            # Regression: a name that matched no description read band 1, so a
+            # renamed band compared gamma0 against the reference's ANF.
+            ("area", 1, 1, r"ours\.tif has no band described as 'area'; .*'gamma0'"),
+            ("gamma0", "gamma0", 1, r"theirs\.tif has no band described as 'gamma0'; .*None"),
+            ("gamma0", 1, "layover", r"mask\.tif has no band described as 'layover'"),
+            ("gamma0", 1, "shadow", r"mask\.tif has 2 bands described as 'shadow'"),
+            ("gamma0", 0, 1, r"theirs\.tif has no band 0; it has 1"),
+            ("gamma0", 2, 1, r"theirs\.tif has no band 2; it has 1"),
+        ],
+    )
+    def test_a_band_the_raster_does_not_have_is_rejected(
+        self,
+        tmp_path: Path,
+        band_a: str | int,
+        band_b: str | int,
+        companion_band: str | int,
+        match: str,
+    ) -> None:
+        """No band is substituted for one that is missing."""
+        ours = _write_bands(tmp_path / "ours.tif", [1.0, 2.0], ["gamma0", "scattering_area"])
+        theirs = _write_bands(tmp_path / "theirs.tif", [3.0], [None])
+        mask = _write_bands(tmp_path / "mask.tif", [0.0, 1.0], ["shadow", "shadow"])
+
+        with pytest.raises(ValueError, match=match):
+            read_aligned(
+                ours,
+                theirs,
+                band_a=band_a,
+                band_b=band_b,
+                companions=((mask, companion_band),),
+            )
 
     def test_block_averaging_suppresses_speckle_without_moving_the_bias(self) -> None:
         """Check that block averaging preserves a known bias."""
