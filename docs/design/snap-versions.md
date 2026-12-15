@@ -12,7 +12,7 @@ The product tags follow the graph. `COHERENCE_BIAS_CORRECTED` and `LOCAL_PHASE_R
 
 `squarePixel` is pinned to `false` and not exposed, like `grSquarePixel` on `Multilook`. Under SNAP 14 (microwave-toolbox commit 988f5d74), `true` makes `CoherenceOp.initialize()` replace `cohWinAz` with `round(cohWinRg × ground-range spacing / azimuth spacing)` (and, below 1, set it to 2 and recompute the range window), so the applied window would not be the requested one and the window tags would be wrong. SNAP 13 declares the parameter but never reads it.
 
-SNAP 14 also renamed the suffixes Back-Geocoding gives a coregistered stack's bands: `mst` became `ref`, and `slv1` became `sec1`. No graph names them, because `Coherence` names its own output, but a `BandMaths` expression over the stack would have to pick the naming by version or be rejected with `Undefined symbol`.
+SNAP 14 also renamed the suffixes Back-Geocoding gives a coregistered stack's bands: `mst` became `ref`, and `slv1` became `sec1`. `Coherence` names its own output, but the interferogram graph's `BandMaths` reads the stack's intensities to mask no-data, so it picks the naming by version (`stack_band_suffixes()`), or GPT would reject it with `Undefined symbol`.
 
 ## Differences in the output
 
@@ -22,9 +22,15 @@ On one burst with a shared SLC and DEM cache, the median gamma-0 difference is 1
 
 Terrain-Correction is the changed operator, not Terrain-Flattening or calibration. SNAP 14 adds an undocumented bistatic residual correction to its range-Doppler geolocation that cannot be turned off: a sub-pixel azimuth shift, at most 0.05 px, that grows with range. For coherence, SNAP 14's `correctCoherenceBias` option is a second cause where it is turned on.
 
+These differences were measured under SNAP 14.0.0, whose graphs run on the orbit annotated in the SLC instead of the precise one (below), so how much of them that explains is open.
+
 Already ruled out: the DEM readers (`AddElevation` is bit-identical), the resampling kernels, and the near-zero floor that SNAP 13's calibration applies (SNAP-4160), which never reaches the product.
 
 SNAP 14 also zero-fills the ragged last tile column of a *tiled-GeoTIFF source product* in `AddElevation`. This package only feeds SNAP SAFE zips, and a ragged tiled external DEM was verified to give bit-identical output, so do not pad the DEM writer.
+
+## The annotated orbit under SNAP 14.0.0 to 14.0.2
+
+Under SNAP 14.0.0 to 14.0.2, every operator after `Apply-Orbit-File` in a graph reads the orbit annotated in the SLC instead of the precise one, because the operator applies the orbit only when it executes, after GPF has initialized every node. It is fixed on SNAP's master branch but not on 14.x, and left to upstream. Interferogram phase moves by a near-constant amount (1.78 rad on the Aletsch validation pair). The comment at `_apply_orbit_file()` in `snap_graph.py` gives the commits and measurements.
 
 ## Testing several versions in CI
 

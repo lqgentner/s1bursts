@@ -1,6 +1,6 @@
 # Validation references
 
-`pytest -m validation` compares this package's products with products of the same bursts from two independent processors. This file describes the references, why each comparison is made the way it is, and what the measured differences mean. How to run the suite and order HyP3 jobs is in the Scientific validation section of `AGENTS.md`. The measurements are in `opera_reference.json` and `insar_reference.json`, and the bounds the tests assert are the constants at the top of `tests/test_opera_validation.py` and `tests/test_insar_validation.py`.
+`pytest -m validation` compares this package's products with products of the same bursts from two independent processors. This file describes the references, why each comparison is made the way it is, and what the measured differences mean. The suite needs CDSE and Earthdata credentials (`EOSDIS_USERNAME` and `EOSDIS_PASSWORD`, also the HyP3 login), SNAP, and `uv sync --group validation`. HyP3 products are ordered on demand, cost HyP3 credits and expire after about two weeks. Only jobs already completed under the account are used unless `regenerate_insar_reference.py --submit`, or `S1BURSTS_HYP3_SUBMIT=1` for pytest, orders new ones. The measurements are in `opera_reference.json` and `insar_reference.json`, and the bounds the tests assert are the constants at the top of `tests/test_opera_validation.py` and `tests/test_insar_validation.py`.
 
 ## OPERA RTC-S1 reference
 
