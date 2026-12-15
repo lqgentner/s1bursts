@@ -109,7 +109,8 @@ def _resolve_gpt_path(bin_dir: Path | None, snap_settings: SNAPSettings) -> Path
 
 
 # Tested versions, as (major, minor). The CI matrix and README badge must agree;
-# tests/test_supported_snap_versions.py enforces that.
+# tests/test_supported_snap_versions.py enforces that. Their outputs differ, so
+# products are never mixed (docs/design/snap-versions.md).
 SUPPORTED_SNAP_VERSIONS: Final[tuple[tuple[int, int], ...]] = ((13, 0), (14, 0))
 
 
@@ -384,9 +385,9 @@ def _item_failure(source: object, error: Exception) -> ErrorResult:
 def _normalize_nodata(dataset: rasterio.io.DatasetWriter, nodata: float) -> int:
     """Replace SNAP's finite sentinel and all-band zero fill with ``nodata``.
 
-    Terrain-Correction can leave zeros in edge tiles over DEM voids. Requiring
-    zero in every band preserves valid zero crossings in complex products. This
-    normalization is only safe after the graph's no-data band maths has run.
+    Terrain-Correction leaves exact zeros in edge tiles over DEM voids, a SNAP
+    bug: drop this once SNAP writes its fill back. Safe only after the graph's
+    no-data band maths has run. See docs/design/nodata.md.
     """
     replaced = 0
     for _, window in dataset.block_windows(1):

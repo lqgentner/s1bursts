@@ -12,6 +12,9 @@ from in ``METADATA_VOCABULARY``.
 Borrowing the vocabulary is not conformance, which is neither assessed nor
 claimed here.
 
+The rules behind the tags, such as recording the DEM by name and writing
+``N/A`` rather than leaving a field out, are in docs/design/products.md.
+
 Tags named after a parameter of the CEOS-ARD SAR Metadata Specification v1.3,
 upper-snake-cased, with the PFS item that asks for it::
 

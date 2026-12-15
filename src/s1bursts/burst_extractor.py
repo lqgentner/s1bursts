@@ -22,7 +22,15 @@ The following properties of CDSE burst products are retained:
 - The manifest footprint is derived from the whole shifted grid, so an interior
   burst inherits a footprint wider than its own extent.
 
-``tests/safe_conformance.py`` checks these rules independently of the extractor.
+GCP rows deliberately differ from CDSE: they follow the reference script's
+corrected behavior, since CDSE's are one whole burst too far (-9006 where this
+extractor has -4503), and ``tests/safe_conformance.py`` reports the offset as a
+``KNOWN DEVIATION``. Footprint coordinates are copied as the annotation's raw
+text, as CDSE delivers them, where the reference script's XPath ``number()``
+loses a digit. ``tests/safe_conformance.py`` checks these rules independently of
+the extractor. Before changing the output, diff it against CDSE with
+``uv run --env-file .env pytest -m integration -k ReferenceConformance`` rather
+than reasoning from the SAFE specification.
 """
 
 from __future__ import annotations
