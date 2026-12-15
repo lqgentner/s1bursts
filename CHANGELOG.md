@@ -8,6 +8,15 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-15
+
+A search that matches no burst returns an empty collection, and empty
+collections have the column types and CRS of non-empty ones.
+
+### Changed
+
+- Accepts freezebase 0.12 and 0.13 (`freezebase[s3]>=0.11,<0.14`).
+
 ### Fixed
 
 - `BurstCatalog.search()` returns an empty `BurstCollection` when no burst
