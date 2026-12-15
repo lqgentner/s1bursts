@@ -16,6 +16,7 @@ import logging
 from pathlib import Path
 import tempfile
 from typing import TYPE_CHECKING
+import zipfile
 
 from freezebase.raster import rasterio_open, rewrite_tiff
 import numpy as np
@@ -25,9 +26,9 @@ from rasterio.windows import Window
 from s1bursts import _mosaic
 from s1bursts.baseline import perpendicular_baseline
 from s1bursts.burst import Burst
-from s1bursts.product import StitchedInterferogram
+from s1bursts.product import InterferogramProduct, StitchedInterferogram
 from s1bursts.product_tags import stitched_interferogram_metadata
-from s1bursts.resolution_weighter import _agreed_tags
+from s1bursts.resolution_weighter import _agreed_tags, _check_product_type
 from s1bursts.settings_check import _check_stitched
 
 if TYPE_CHECKING:
@@ -39,7 +40,6 @@ if TYPE_CHECKING:
     from upath import UPath
 
     from s1bursts.filemanager import FileManager
-    from s1bursts.product import InterferogramProduct
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +98,11 @@ def stitch_interferograms(
 
     Raises
     ------
+    TypeError
+        If a product is not an ``InterferogramProduct``.
+    BurstMapUnavailableError
+        If a product does not record its pass direction and the burst-ID map
+        that would give it cannot be loaded.
     InconsistentInputsError
         If the products of one raster differ in CRS, pixel size or grid, or
         in the processing settings, DEM or SNAP version they record.
@@ -105,7 +110,14 @@ def stitch_interferograms(
         If ``overwrite`` is false and an existing raster was stitched from
         other bursts or with another trim, or records neither. Nothing is
         written then.
+    ValueError
+        If ``overwrite`` is false and the trim of an existing raster cannot be
+        derived from the settings it records.
+    OSError
+        If a per-burst product is missing or cannot be read.
     """
+    products = list(products)
+    _check_product_type(products, InterferogramProduct, "products")
     groups: defaultdict[StitchedInterferogram, dict[InterferogramProduct, None]] = defaultdict(
         dict
     )
@@ -327,7 +339,7 @@ def _union_bounds(paths: Sequence[Path | UPath]) -> _mosaic.Bounds:
 def _perpendicular_baseline(
     members: Sequence[InterferogramProduct], manager: FileManager
 ) -> float | None:
-    """Mean perpendicular baseline of the bursts in metres, None unless every SLC is at hand."""
+    """Mean perpendicular baseline of the bursts in metres, None unless every SLC gives one."""
     baselines = []
     for p in members:
         primary, secondary = (
@@ -345,12 +357,22 @@ def _perpendicular_baseline(
         )
         if not (primary.exists() and secondary.exists()):
             logger.warning(
-                "No SLCs of burst %s_%s at hand: the perpendicular baseline is left out.",
+                "No SLCs of burst %s_%s at hand: the perpendicular baseline is unknown.",
                 p.burst_id,
                 p.sub_swath,
             )
             return None
-        baselines.append(perpendicular_baseline(primary, secondary))
+        # The baseline is an optional tag, so an unreadable annotation only drops it.
+        try:
+            baselines.append(perpendicular_baseline(primary, secondary))
+        except (ValueError, OSError, zipfile.BadZipFile) as err:
+            logger.warning(
+                "No perpendicular baseline for burst %s_%s (%s): it is recorded as unknown.",
+                p.burst_id,
+                p.sub_swath,
+                err,
+            )
+            return None
     return float(np.mean(baselines))
 
 

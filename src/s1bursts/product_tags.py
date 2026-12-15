@@ -1126,8 +1126,8 @@ def stitched_interferogram_metadata(
     source_tags
         The tags the per-burst inputs agree on.
     perpendicular_baseline_m
-        Mean perpendicular baseline of the bursts in metres, left out when
-        unknown.
+        Mean perpendicular baseline of the bursts in metres, recorded as
+        ``N/A`` when unknown.
 
     Returns
     -------
@@ -1157,11 +1157,12 @@ def stitched_interferogram_metadata(
             required=_INPUT_KEYS,
         ),
     }
-    if perpendicular_baseline_m is not None:
-        tags["PERPENDICULAR_BASELINE"] = f"{perpendicular_baseline_m:.1f} m"
-        tags["PERPENDICULAR_BASELINE_SIGN"] = (
-            "positive when the secondary orbit lies above the primary's line of sight"
-        )
+    tags["PERPENDICULAR_BASELINE"] = (
+        UNKNOWN if perpendicular_baseline_m is None else f"{perpendicular_baseline_m:.1f} m"
+    )
+    tags["PERPENDICULAR_BASELINE_SIGN"] = (
+        "positive when the secondary orbit lies above the primary's line of sight"
+    )
     return RasterMetadata(
         tags=tags,
         band_names=list(_STITCHED_BANDS),

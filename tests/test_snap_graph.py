@@ -356,6 +356,20 @@ def test_interferogram_without_multilook_has_no_multilook_node() -> None:
     assert root.find("node[@id='Multilook']") is None
 
 
+def test_interferogram_without_zero_replacement_still_selects_its_bands() -> None:
+    """Terrain-Correction would otherwise write every band the operator makes."""
+    root = fromstring(InterferogramConfig(replace_zeros_with_nan=False).to_xml())
+    bands = root.findall("node[@id='SelectBands']/parameters/targetBands/targetBand")
+
+    assert [band.findtext("name") for band in bands] == ["ifg_real", "ifg_imag", "coherence"]
+    assert all("int1" not in (band.findtext("expression") or "") for band in bands)
+    assert root.find("node[@id='IntensityBands']") is None
+    assert root.find("node[@id='BandMerge']") is None
+    tc = root.find("node[@id='Terrain-Correction']/sources/sourceProduct")
+    assert tc is not None
+    assert tc.get("refid") == "SelectBands"
+
+
 # ---------------------------------------------------------------------------
 # DEM specification: external (Path) flips the demName field
 # ---------------------------------------------------------------------------

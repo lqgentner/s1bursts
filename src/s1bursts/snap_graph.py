@@ -646,7 +646,22 @@ def _intensity_target_bands(snap_version: tuple[int, ...] | None) -> list[dict[s
     ]
 
 
-def _ifg_replace_zeros_target_bands() -> list[dict[str, Any]]:
+def _ifg_target_bands(*, replace_zeros: bool) -> list[dict[str, Any]]:
+    """Return the interferogram's output bands, marking the SLC zero fill if ``replace_zeros``.
+
+    Without the marking they still select and name the three bands, which
+    Terrain-Correction would otherwise all write, the operator's own included.
+    """
+    if not replace_zeros:
+        # SNAP's own convention for the SLC fill, as on the operator's bands.
+        return [
+            {"name": name, "type": "float32", "expression": source, "unit": unit, "noDataValue": 0}
+            for name, source, unit in (
+                ("ifg_real", "i_ifg_${swath}_${polarization}_${date1}_${date2}", "real"),
+                ("ifg_imag", "q_ifg_${swath}_${polarization}_${date1}_${date2}", "imaginary"),
+                ("coherence", "coh_${swath}_${polarization}_${date1}_${date2}", "coherence"),
+            )
+        ]
     # Terrain-Correction applies the real band's no-data value to the complex pair.
     cond = "(int1 != 0) and (int2 != 0)"
     return [
@@ -783,8 +798,8 @@ def build_coherence_graph(
     g = _new_graph()
     src = _build_pair_prefix(g, cfg)
     win_rg, win_az = cfg.window
-    # No Multilook: the estimation window alone sets the looks
-    # (docs/design/products.md).
+    # The window sets the looks; the optional Multilook below only follows the
+    # estimator (docs/design/products.md).
     src = _coherence(
         g,
         "Coherence",
@@ -829,9 +844,10 @@ def build_interferogram_graph(
     *,
     snap_version: tuple[int, ...] | None = None,
 ) -> str:
-    """Branched SLC→(Interferogram | intensities)→merge→deburst→Terrain-Correction graph.
+    """SLC→Interferogram→deburst→band selection→Terrain-Correction graph.
 
-    The intensities only mark the SLC zero fill.
+    With ``replace_zeros_with_nan``, a branch computes the SLC intensities
+    beside the interferogram, which only mark the zero fill.
     """
     g = _new_graph()
     src = _build_pair_prefix(g, cfg)
@@ -848,24 +864,25 @@ def build_interferogram_graph(
         nodata=cfg.external_dem_nodata,
         apply_egm=cfg.external_dem_apply_egm,
     )
-    _band_maths(
-        g,
-        "IntensityBands",
-        src,
-        target_bands=_intensity_target_bands(snap_version),
-        include_variables_element=False,
-    )
-    _band_merge(g, "BandMerge", ["Interferogram", "IntensityBands"])
-    src = _topsar_deburst(g, "TOPSAR-Deburst", "BandMerge")
-    src = _pair_multilook(g, src, cfg)
+    merged = "Interferogram"
     if cfg.replace_zeros_with_nan:
-        src = _band_maths(
+        _band_maths(
             g,
-            "ReplaceZerosWithNoData",
+            "IntensityBands",
             src,
-            target_bands=_ifg_replace_zeros_target_bands(),
+            target_bands=_intensity_target_bands(snap_version),
             include_variables_element=False,
         )
+        merged = _band_merge(g, "BandMerge", ["Interferogram", "IntensityBands"])
+    src = _topsar_deburst(g, "TOPSAR-Deburst", merged)
+    src = _pair_multilook(g, src, cfg)
+    src = _band_maths(
+        g,
+        "ReplaceZerosWithNoData" if cfg.replace_zeros_with_nan else "SelectBands",
+        src,
+        target_bands=_ifg_target_bands(replace_zeros=cfg.replace_zeros_with_nan),
+        include_variables_element=False,
+    )
     _terrain_correction(
         g,
         "Terrain-Correction",

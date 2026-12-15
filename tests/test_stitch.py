@@ -15,7 +15,7 @@ from s1bursts import stitch
 from s1bursts.burst import Burst
 from s1bursts.errors import InconsistentInputsError, ProductSettingsMismatchError
 from s1bursts.filemanager import FileManager
-from s1bursts.product import InterferogramProduct, StitchedInterferogram
+from s1bursts.product import CoherenceProduct, InterferogramProduct, StitchedInterferogram
 from s1bursts.stitch import stitch_interferograms
 
 if TYPE_CHECKING:
@@ -233,24 +233,29 @@ def test_bursts_seconds_apart_share_one_raster(fm: FileManager) -> None:
     assert fm.get_product_path(result).name == "S1_IFG12_O066D_VV_20260803_20260815.tif"
 
 
+def _write_slcs(fm: FileManager, p: InterferogramProduct) -> None:
+    """Place empty SLC files for both dates of a product, so the baseline is attempted."""
+    for date in (p.date_primary, p.date_secondary):
+        slc = fm.get_slc_path(
+            Burst(
+                burst_id=p.burst_id,
+                sub_swath=p.sub_swath,
+                polarization=p.polarization,
+                date=date,
+                _rel_orbit_number=p.rel_orbit_number,
+                _pass_direction=p.pass_direction,
+            )
+        )
+        slc.parent.mkdir(parents=True, exist_ok=True)
+        slc.write_bytes(b"")
+
+
 def test_geometry_tags(fm: FileManager, monkeypatch: pytest.MonkeyPatch) -> None:
     a, b = _product(1), _product(2)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
     _write(fm, b, west=400_400.0, width=60, phase=0.0, coherence=0.5)
     for p in (a, b):
-        for date in (p.date_primary, p.date_secondary):
-            slc = fm.get_slc_path(
-                Burst(
-                    burst_id=p.burst_id,
-                    sub_swath=p.sub_swath,
-                    polarization=p.polarization,
-                    date=date,
-                    _rel_orbit_number=p.rel_orbit_number,
-                    _pass_direction=p.pass_direction,
-                )
-            )
-            slc.parent.mkdir(parents=True, exist_ok=True)
-            slc.write_bytes(b"")
+        _write_slcs(fm, p)
     baselines = iter([-100.0, -110.0])
     monkeypatch.setattr(stitch, "perpendicular_baseline", lambda *_: next(baselines))
 
@@ -263,7 +268,7 @@ def test_geometry_tags(fm: FileManager, monkeypatch: pytest.MonkeyPatch) -> None
     assert tags["PERPENDICULAR_BASELINE"] == "-105.0 m"
 
 
-def test_baseline_is_left_out_without_slcs(fm: FileManager) -> None:
+def test_baseline_is_unknown_without_slcs(fm: FileManager) -> None:
     a = _product(1)
     _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
 
@@ -272,7 +277,43 @@ def test_baseline_is_left_out_without_slcs(fm: FileManager) -> None:
     with rasterio_open(fm.get_product_path(result)) as ds:
         tags = ds.tags()
     assert tags["PASS_DIRECTION"] == "Descending"
-    assert "PERPENDICULAR_BASELINE" not in tags
+    assert tags["PERPENDICULAR_BASELINE"] == "N/A"
+
+
+def test_an_unreadable_annotation_leaves_the_baseline_unknown(
+    fm: FileManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = _product(1)
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+    _write_slcs(fm, a)
+
+    def no_grid_point(*_: object) -> float:
+        msg = "no geolocation grid point inside the burst"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(stitch, "perpendicular_baseline", no_grid_point)
+
+    [result] = stitch_interferograms([a], fm, burst_edge_trim=False)
+
+    with rasterio_open(fm.get_product_path(result)) as ds:
+        assert ds.tags()["PERPENDICULAR_BASELINE"] == "N/A"
+
+
+def test_a_product_of_another_type_is_refused(fm: FileManager) -> None:
+    coherence = CoherenceProduct(
+        burst_id=1,
+        sub_swath="IW2",
+        crs=_UTM32,
+        date_primary=Timestamp("2026-08-03"),
+        date_secondary=Timestamp("2026-08-15"),
+        polarization="VV",
+        pass_direction="Descending",
+        _rel_orbit_number=66,
+    )
+
+    with pytest.raises(TypeError, match="InterferogramProduct"):
+        # pyrefly: ignore[bad-argument-type]  # the wrong type under test
+        stitch_interferograms([coherence], fm)
 
 
 def test_bursts_on_another_grid_are_refused(fm: FileManager) -> None:
