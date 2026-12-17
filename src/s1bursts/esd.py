@@ -3,10 +3,10 @@
 Geometric coregistration, from orbits and a DEM, leaves a small azimuth
 misregistration between the two acquisitions of a pair. In TOPS mode the
 azimuth spectrum of a burst sweeps through a Doppler centroid ``f_DC`` that
-runs from about -2.5 kHz to +2.5 kHz along the burst, so a misregistration
-``dt`` adds the phase ``2 pi f_DC dt`` to each burst's interferogram. Where two
-bursts overlap, they see the same ground at Doppler centroids about 4.8 kHz
-apart, and the phase steps across the seam.
+runs from about -2 kHz to +2 kHz along the burst, so a misregistration ``dt``
+adds the phase ``2 pi f_DC dt`` to each burst's interferogram. Where two bursts
+overlap, they see the same ground at Doppler centroids 4 to 5 kHz apart, and the
+phase steps across the seam.
 
 The phase of the overlap, ``angle(I1 conj(I2)) = 2 pi (f1 - f2) dt``, measures
 ``dt``. The overlaps are cut into blocks of 2.5 km. A block counts when its
@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BLOCK_SIZE_M",
+    "LARGE_SHIFT_S",
     "MIN_BLOCKS",
     "MIN_BLOCK_PIXELS",
     "MIN_COHERENCE",
@@ -79,10 +80,21 @@ MIN_BLOCKS = 3
 """Fewer accepted blocks leave the pair uncorrected."""
 
 MIN_BLOCK_PIXELS = 300
-"""A block needs this many coherent pixels for its phase consistency to mean something."""
+"""Coherent pixels a block needs on a grid of 20 m or finer; coarser grids need fewer."""
 
 MIN_DOPPLER_DIFFERENCE_HZ = 500.0
 """A block needs this Doppler difference between its bursts for its phase to measure a shift."""
+
+# A coarser grid needs the area of MIN_BLOCK_PIXELS at 20 m, else a 2 km overlap never
+# fills a block; 30 pixels still put the noise level of a block's phase consistency,
+# sqrt(pi / 4n), at 0.16, far below MIN_PHASE_CONSISTENCY.
+_MIN_BLOCK_AREA_M2 = MIN_BLOCK_PIXELS * 20.0**2
+_MIN_BLOCK_PIXELS_FLOOR = 30
+
+# Shifts left by precise orbits stayed within 16 us on the Alps; a block's phase
+# wraps from about 100 us (1 / 2 df at 4-5 kHz), so larger ones are not trusted.
+LARGE_SHIFT_S = 50e-6
+"""An azimuth shift beyond this many seconds points to wrong orbits, and is warned about."""
 
 _DEGREE = 3
 _QUADRATIC_TERMS = 6
@@ -303,6 +315,12 @@ def doppler_centroid(
     return DopplerCentroid(
         x0=x0, y0=y0, scale=_SCALE_M, coefficients=tuple(float(c) for c in coefficients)
     )
+
+
+def _min_block_pixels(grid_spacing: float) -> int:
+    """Return the coherent pixels a block needs on a grid of this spacing, in metres."""
+    pixels = round(_MIN_BLOCK_AREA_M2 / grid_spacing**2)
+    return min(MIN_BLOCK_PIXELS, max(_MIN_BLOCK_PIXELS_FLOOR, pixels))
 
 
 def _read_annotation(path: Path | UPath) -> etree._Element:

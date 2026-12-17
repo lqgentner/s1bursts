@@ -34,13 +34,14 @@ from s1bursts.baseline import perpendicular_baseline
 from s1bursts.burst import Burst
 from s1bursts.esd import (
     BLOCK_SIZE_M,
-    MIN_BLOCK_PIXELS,
+    LARGE_SHIFT_S,
     MIN_BLOCKS,
     MIN_COHERENCE,
     MIN_DOPPLER_DIFFERENCE_HZ,
     DopplerCentroid,
     _EsdBlock,
     _estimate_shift,
+    _min_block_pixels,
 )
 from s1bursts.product import InterferogramProduct, StitchedInterferogram
 from s1bursts.product_tags import UNKNOWN, stitched_interferogram_metadata
@@ -172,8 +173,13 @@ def stitch_interferograms(
         else:
             pending.append(stitched)
     # Read before the first write, so that a product without one stops nothing half-done.
+    # A single burst has no seam, so it needs no model: an empty list still records ESD.
     models = {
-        stitched: _doppler_centroids(groups[stitched], manager) if esd else None
+        stitched: (
+            _doppler_centroids(groups[stitched], manager) if len(groups[stitched]) > 1 else []
+        )
+        if esd
+        else None
         for stitched in pending
     }
     out_profile = {**_DEFAULT_PROFILE, **(profile or {})}
@@ -262,6 +268,15 @@ def _stitch_one(
             estimate = _estimate_shift(blocks)
             if estimate.shift is not None:
                 correction = _Correction(models, estimate.shift, grid)
+                if abs(estimate.shift) > LARGE_SHIFT_S:
+                    logger.warning(
+                        "%s: an azimuth shift of %.1f us, beyond the %.0f us precise orbits "
+                        "leave; the orbits of the pair may be wrong, and a shift past about "
+                        "100 us is ambiguous.",
+                        dst.name,
+                        estimate.shift * 1e6,
+                        LARGE_SHIFT_S * 1e6,
+                    )
             # A single burst has no seam to correct.
             elif len(members) > 1:
                 logger.warning(
@@ -421,6 +436,7 @@ def _esd_blocks(
 ) -> list[_EsdBlock]:
     """Cut every overlap of two bursts into square blocks of the stitched grid."""
     side = max(1, round(BLOCK_SIZE_M / grid.res))
+    min_pixels = _min_block_pixels(grid.res)
     blocks = []
     for i, j in combinations(range(len(sources)), 2):
         overlap = _intersection(footprints[i].window, footprints[j].window)
@@ -435,7 +451,9 @@ def _esd_blocks(
             for col in range(col0 - col0 % side, col1, side):
                 top, left = max(row, row0), max(col, col0)
                 tile = Window(left, top, min(col + side, col1) - left, min(row + side, row1) - top)
-                block = _esd_block(sources, footprints, models, grid, (i, j), tile, trim_px, cap)
+                block = _esd_block(
+                    sources, footprints, models, grid, (i, j), tile, trim_px, cap, min_pixels
+                )
                 if block is not None:
                     blocks.append(block)
     return blocks
@@ -450,6 +468,7 @@ def _esd_block(
     tile: Window,
     trim_px: int,
     cap: int,
+    min_pixels: int,
 ) -> _EsdBlock | None:
     """Sum one block of an overlap, None if it has too few coherent pixels or too little lever."""
     windows = []
@@ -464,7 +483,7 @@ def _esd_block(
         with np.errstate(invalid="ignore"):
             usable &= values > MIN_COHERENCE
         usable &= footprints[k].extents.depth(*w.toslices(), cap) > trim_px
-    if usable.sum() < MIN_BLOCK_PIXELS:
+    if usable.sum() < min_pixels:
         return None
     rows, cols = np.nonzero(usable)
     x, y = grid.centres(tile.row_off + rows, tile.col_off + cols)
@@ -479,7 +498,7 @@ def _esd_block(
     ]
     product = pair[0] * np.conj(pair[1])
     finite = np.isfinite(product)
-    if finite.sum() < MIN_BLOCK_PIXELS:
+    if finite.sum() < min_pixels:
         return None
     weakest = np.minimum(coherence[0][usable], coherence[1][usable]).astype(np.float64)
     return _EsdBlock(

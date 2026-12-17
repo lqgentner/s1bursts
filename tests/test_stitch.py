@@ -554,7 +554,9 @@ class TestEsd:
     """Two bursts seen 4.8 kHz apart, misregistered by 15 us: 0.45 rad at the seam."""
 
     @staticmethod
-    def _pair(fm: FileManager, *, height: int = 800) -> tuple[InterferogramProduct, ...]:
+    def _pair(
+        fm: FileManager, *, height: int = 800, shift: float = _SHIFT
+    ) -> tuple[InterferogramProduct, ...]:
         a, b = _product(1), _product(2)
         # A 20-pixel overlap, 800 rows long: four 2.5 km blocks once the edges are trimmed.
         for product, west, hertz in ((a, 400_000.0, 2400.0), (b, 400_400.0, -2400.0)):
@@ -564,7 +566,7 @@ class TestEsd:
                 west=west,
                 width=60,
                 height=height,
-                phase=_BASE_PHASE + 2 * np.pi * hertz * _SHIFT,
+                phase=_BASE_PHASE + 2 * np.pi * hertz * shift,
                 coherence=0.9,
                 tags=_doppler(hertz),
             )
@@ -601,6 +603,34 @@ class TestEsd:
         np.testing.assert_allclose(row[:50] - row[50:].mean(), step, atol=1e-5)
         assert tags["ESD"] == "false"
         assert "ESD_AZIMUTH_SHIFT" not in tags
+
+    def test_a_large_shift_is_removed_and_warned_about(
+        self, fm: FileManager, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        a, b = self._pair(fm, shift=60e-6)
+
+        [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+        with fm.open(result) as ds:
+            np.testing.assert_allclose(ds.read(1), _BASE_PHASE, atol=1e-5)
+        assert "orbits of the pair may be wrong" in caplog.text
+
+    def test_a_single_burst_needs_no_doppler_centroid(self, fm: FileManager) -> None:
+        a = _product(1)
+        _write(
+            fm,
+            a,
+            west=400_000.0,
+            width=60,
+            phase=0.0,
+            coherence=0.5,
+            tags={"DOPPLER_CENTROID": "N/A"},
+        )
+
+        [result] = stitch_interferograms([a], fm, burst_edge_trim=False)
+
+        with fm.open(result) as ds:
+            assert ds.tags()["ESD"] == "true"
 
     def test_too_few_blocks_leave_the_phase_as_it_is(
         self, fm: FileManager, caplog: pytest.LogCaptureFixture

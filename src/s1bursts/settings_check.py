@@ -73,6 +73,7 @@ _ARGUMENTS = {
     "CQM_SCALING": "cqm_decibel, now removed",
     "STITCHED_BURSTS": "products",
     "BURST_EDGE_TRIM_PX": "burst_edge_trim",
+    "ESD": "esd",
 }
 
 

@@ -13,6 +13,7 @@ from s1bursts.esd import (
     DopplerCentroid,
     _EsdBlock,
     _estimate_shift,
+    _min_block_pixels,
     doppler_centroid,
 )
 from tests.esd_annotation import BOUNDS, UTM32, annotation, expected_doppler, write_slc
@@ -107,6 +108,14 @@ def _block(
         doppler_difference=difference,
         weight=weight,
     )
+
+
+@pytest.mark.parametrize(
+    ("grid_spacing", "pixels"), [(10.0, 300), (20.0, 300), (40.0, 75), (120.0, 30)]
+)
+def test_a_coarse_grid_needs_the_same_block_area(grid_spacing: float, pixels: int) -> None:
+    """A 2 km overlap at 120 m holds about 300 pixels per block, never 300 coherent ones."""
+    assert _min_block_pixels(grid_spacing) == pixels
 
 
 def test_the_shift_is_the_weighted_median_of_the_accepted_blocks() -> None:

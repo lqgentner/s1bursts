@@ -399,14 +399,10 @@ class TestDispatch:
             result="ifg",
         )
 
-        with patch("s1bursts.processor._warn_if_annotated_orbit") as warn:
-            summary = processor.create_interferograms([pair], crs="EPSG:32632")
+        summary = processor.create_interferograms([pair], crs="EPSG:32632")
 
         cast("MagicMock", processor.snap_client).create_interferogram.assert_called_once()
         assert summary.products == ["ifg"]
-        warn.assert_called_once_with(
-            processor.config.resolved_gpt_path, processor.config.resolved_snap_version
-        )
 
     @pytest.mark.parametrize(
         "method",

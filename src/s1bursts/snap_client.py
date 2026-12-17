@@ -711,6 +711,16 @@ class SNAPClient:
     def __init__(self, file_manager: FileManager, config: SNAPConfig | None = None) -> None:
         self.config = config or SNAPConfig()
         self.manager = file_manager
+        self._orbit_checked = False
+
+    def _check_annotated_orbit(self) -> None:
+        """Warn once per client that SNAP 14.0.0 to 14.0.2 get interferogram phase wrong."""
+        # Workers may both pass the flag; a second warning is harmless.
+        if not self._orbit_checked:
+            self._orbit_checked = True
+            _warn_if_annotated_orbit(
+                self.config.resolved_gpt_path, self.config.resolved_snap_version
+            )
 
     def _run_gpt(
         self,
@@ -1196,6 +1206,7 @@ class SNAPClient:
         if not isinstance(config, InterferogramConfig):
             msg = f"`config` must be an InterferogramConfig, received '{type(config).__name__}'."
             raise TypeError(msg)
+        self._check_annotated_orbit()
         try:
             product = InterferogramProduct.from_burst_pair(pair, crs=crs)
         except NoUTMZoneError as err:

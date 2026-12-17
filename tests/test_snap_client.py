@@ -1034,6 +1034,22 @@ class TestAutoCrs:
         assert isinstance(interferogram, OkResult)
         assert coherence.result.crs == interferogram.result.crs == CRS.from_epsg(32631)
 
+    def test_the_annotated_orbit_is_checked_once_per_client(self, client: SNAPClient) -> None:
+        pair = BurstPair(_make_burst("2022-01-01"), _make_burst("2022-01-13"))
+
+        with (
+            patch.object(client, "_run_gpt"),
+            patch.object(client, "_finalize_product"),
+            patch("s1bursts.snap_client._warn_if_annotated_orbit") as warn,
+        ):
+            client.create_coherence(pair, crs=32632, config=CoherenceConfig())
+            for _ in range(2):
+                client.create_interferogram(pair, crs=32632, config=InterferogramConfig())
+
+        warn.assert_called_once_with(
+            client.config.resolved_gpt_path, client.config.resolved_snap_version
+        )
+
     def test_a_footprint_outside_the_utm_zones_fails_that_item(self, client: SNAPClient) -> None:
         polar = replace(_make_burst("2022-01-01"), _geometry=shapely.box(10.0, 84.5, 11.0, 85.5))
         pair = BurstPair(polar, replace(polar, date=Timestamp("2022-01-13")))

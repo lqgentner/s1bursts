@@ -49,6 +49,13 @@ validated against an independent processor.
   `RTCProduct` to `compose_rtc_lrw()` and `compose_rtc_by_pass()`,
   `GTCProduct` to `compose_gtc_by_pass()`, and `CoherenceProduct` to the
   coherence composers.
+
+  ```python
+  # Before: GTC products were composited as if they were RTC
+  weighter.compose_rtc_lrw(gtc_products, geobox)
+  # After
+  weighter.compose_gtc_by_pass(gtc_products, geobox)
+  ```
 - The warning `SNAPConfig` logs for an undetermined SNAP version no longer
   names a product type.
 
