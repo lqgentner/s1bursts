@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/lqgentner/s1bursts/main/assets/s1burst-logo.svg" alt="s1bursts" width="360">
+<img src="https://raw.githubusercontent.com/lqgentner/s1bursts/main/docs/assets/s1burst-logo.svg" alt="s1bursts" width="360">
 
 *Sentinel-1 download, processing and compositing in Python.*
 

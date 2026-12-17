@@ -82,7 +82,7 @@ The constant offset of -0.7 to -0.9 rad on the Etna bursts is not explained, and
 
 ### Phase steps at burst seams
 
-Neither this package nor HyP3's single-burst product estimates the azimuth misregistration from the burst overlaps (Enhanced Spectral Diversity, ESD). What geometric coregistration leaves steps the phase where two bursts overlap, by an amount proportional to the change of the Doppler centroid between them. Measured as the first burst minus the second on the same overlap pixels, the step is -0.36 rad here against -0.30 rad in HyP3 for 092582/092583, and -0.47 against -0.60 rad for 092583/092584. HyP3 steps the same way and by about as much, so the step is in the data rather than introduced by this package. These are per-burst products; `stitch_interferograms()` removes the step with its own ESD, which estimates one shift per pair from the stitched bursts' overlaps (see `docs/design/interferograms.md`).
+Neither this package nor HyP3's single-burst product estimates the azimuth misregistration from the burst overlaps (Enhanced Spectral Diversity, ESD). What geometric coregistration leaves steps the phase where two bursts overlap, by an amount proportional to the change of the Doppler centroid between them. Measured as the first burst minus the second on the same overlap pixels, the step is -0.36 rad here against -0.30 rad in HyP3 for 092582/092583, and -0.47 against -0.60 rad for 092583/092584. HyP3 steps the same way and by about as much, so the step is in the data rather than introduced by this package. These are per-burst products; `stitch_interferograms()` removes the step with its own ESD, which estimates one shift per pair from the stitched bursts' overlaps (see `design/interferograms.md`).
 
 ## Choosing a reference
 
