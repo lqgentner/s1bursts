@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 from freezebase.raster import rasterio_open
@@ -140,7 +142,9 @@ def test_overlap_is_split_at_its_midline_without_averaging(fm: FileManager) -> N
     assert tags["POLARIZATION"] == "VV"
 
 
-def test_blocks_do_not_change_the_mosaic(fm: FileManager, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_blocks_and_threads_do_not_change_the_mosaic(
+    fm: FileManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
     rng = np.random.default_rng(0)
     a, b, c = _product(1), _product(2), _product(3)
     # A ragged edge and a hole in a, an overlap of a and b, and c apart from both,
@@ -162,14 +166,20 @@ def test_blocks_do_not_change_the_mosaic(fm: FileManager, monkeypatch: pytest.Mo
     )
     _write(fm, c, west=401_200.0, width=30, phase=1.0, coherence=0.5, height=30, north=5_099_300.0)
 
-    def stitched(block: int) -> np.ndarray:
+    def stitched(block: int, workers: int) -> np.ndarray:
         monkeypatch.setattr(stitch, "_BLOCK", block)
+        monkeypatch.setattr(stitch, "_workers", lambda: workers)
         [result] = stitch_interferograms([a, b, c], fm, overwrite=True)
         with rasterio_open(fm.get_product_path(result)) as ds:
             return ds.read()
 
-    whole, blocked = stitched(1024), stitched(16)
-    np.testing.assert_array_equal(whole, blocked)
+    whole = stitched(1024, workers=1)
+    np.testing.assert_array_equal(whole, stitched(16, workers=1))
+    # Blocks finish out of order on several threads, and are written in order.
+    np.testing.assert_array_equal(whole, stitched(16, workers=4))
+    # One handle per thread: every burst a block needs closes the one before.
+    monkeypatch.setattr(stitch, "_OPEN_HANDLES", 2)
+    np.testing.assert_array_equal(whole, stitched(16, workers=2))
     coherence = whole[1]
     assert (coherence == 0.5).any()  # c is stitched
     assert np.isnan(coherence[80:90, :30]).all()  # beyond a's ragged edge
@@ -616,6 +626,24 @@ class TestEsd:
             np.testing.assert_allclose(ds.read(1), _BASE_PHASE, atol=1e-5)
         assert "orbits of the pair may be wrong" in caplog.text
 
+    def test_threads_do_not_change_the_estimate(
+        self, fm: FileManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b = self._pair(fm)
+
+        def stitched(workers: int) -> tuple[np.ndarray, dict[str, str]]:
+            monkeypatch.setattr(stitch, "_workers", lambda: workers)
+            [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False, overwrite=True)
+            with fm.open(result) as ds:
+                return ds.read(), ds.tags()
+
+        (serial, serial_tags), (parallel, parallel_tags) = stitched(1), stitched(4)
+
+        np.testing.assert_array_equal(serial, parallel)
+        assert {k: v for k, v in serial_tags.items() if k.startswith("ESD")} == {
+            k: v for k, v in parallel_tags.items() if k.startswith("ESD")
+        }
+
     def test_bright_pixels_do_not_carry_a_block_of_noise(self, fm: FileManager) -> None:
         """Every pixel votes once, so 2 % bright pixels cannot make noise look consistent."""
         # When blocks summed I1 conj(I2) as it is, the bright pixels made such blocks pass.
@@ -756,3 +784,97 @@ def test_a_large_extent_is_written_as_bigtiff(
 
     assert [kwargs.get("BIGTIFF") for kwargs in opened] == ["IF_SAFER"]
     assert stitch._DEFAULT_PROFILE["BIGTIFF"] == "IF_SAFER"
+
+
+@pytest.mark.parametrize("stage", ["_footprint", "_esd_block", "_stitch_block"])
+def test_a_failing_task_stops_the_stitch_and_its_threads(
+    fm: FileManager, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    a, b = TestEsd._pair(fm)
+    monkeypatch.setattr(stitch, "_BLOCK", 16)
+    monkeypatch.setattr(stitch, "_workers", lambda: 3)
+
+    def fail(*_: object) -> None:
+        msg = "read failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr(stitch, stage, fail)
+    before = threading.active_count()
+
+    with pytest.raises(OSError, match="read failed"):
+        stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+    assert threading.active_count() == before
+    assert not list(fm.comp_dir.rglob("*.tif"))
+
+
+def test_the_pool_yields_in_order_whatever_finishes_first() -> None:
+    rng = np.random.default_rng(0)
+    delays = rng.uniform(0, 0.005, 40)
+
+    def task(_: object, i: int) -> int:
+        time.sleep(delays[i])
+        return i
+
+    with stitch._SourcePool([], 4) as pool:
+        assert list(pool.map(task, range(40), ahead=40)) == list(range(40))
+
+
+def test_an_error_cancels_the_tasks_no_thread_has_started() -> None:
+    """The caller does not wait for a whole stage's reads after an error."""
+    release = threading.Event()
+    ran: list[int] = []
+
+    def task(_: object, i: int) -> None:
+        if i == 0:
+            msg = "read failed"
+            raise OSError(msg)
+        ran.append(i)
+        release.wait()
+
+    timer = threading.Timer(0.2, release.set)
+    timer.start()
+    with pytest.raises(OSError, match="read failed"), stitch._SourcePool([], 1) as pool:
+        list(pool.map(task, range(100), ahead=100))
+    timer.join()
+
+    # Task 1 may have started before the error reached the caller; no later one did.
+    assert ran in ([], [1])
+
+
+def test_threads_started_before_one_fails_are_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = 0
+    real_start = threading.Thread.start
+
+    def start(thread: threading.Thread) -> None:
+        nonlocal started
+        if started == 2:
+            msg = "can't start new thread"
+            raise RuntimeError(msg)
+        started += 1
+        real_start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    before = threading.active_count()
+
+    with pytest.raises(RuntimeError, match="can't start"):
+        stitch._SourcePool([], 4)
+
+    assert threading.active_count() == before
+
+
+def test_a_thread_past_its_handle_cap_closes_them_all(fm: FileManager) -> None:
+    a, b = _product(1), _product(2)
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+    _write(fm, b, west=400_400.0, width=60, phase=1.0, coherence=0.5)
+    paths = [fm.get_product_path(a), fm.get_product_path(b)]
+    sources = stitch._Sources(paths, cap=1)
+    try:
+        first = sources[0]
+        assert sources[0] is first
+        second = sources[1]
+        assert first.closed
+        assert not second.closed
+    finally:
+        sources.close()
+    assert second.closed

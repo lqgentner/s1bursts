@@ -14,14 +14,18 @@ the phase does not step at the seams.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
+from concurrent.futures import Future
 from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import combinations
 import logging
+import os
 from pathlib import Path
+import queue
 import tempfile
-from typing import TYPE_CHECKING, Any
+import threading
+from typing import TYPE_CHECKING, Any, Self
 import zipfile
 
 from freezebase.raster import rasterio_open, rewrite_tiff
@@ -49,7 +53,8 @@ from s1bursts.resolution_weighter import _agreed_tags, _check_product_type
 from s1bursts.settings_check import _check_stitched
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from types import TracebackType
 
     from numpy.typing import NDArray
     from rasterio.crs import CRS
@@ -76,6 +81,8 @@ _DEFAULT_PROFILE: dict[str, object] = {
     # IF_NEEDED, cannot predict a compressed size and writes a classic TIFF,
     # which fails at 4 GB.
     "BIGTIFF": "IF_SAFER",
+    # Tiles are compressed in parallel; the bytes written are the same.
+    "NUM_THREADS": "ALL_CPUS",
 }
 
 
@@ -234,12 +241,16 @@ def _stitch_one(
     baseline = _perpendicular_baseline(members, manager)
     dst = manager.get_product_path(stitched)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="s1bursts-stitch-") as tmp, ExitStack() as stack:
-        sources = [stack.enter_context(rasterio_open(path)) for path in paths]
-        footprints = [
-            _footprint(src, path.name, crs, res, bounds)
-            for src, path in zip(sources, paths, strict=True)
-        ]
+    workers = _workers()
+    with (
+        tempfile.TemporaryDirectory(prefix="s1bursts-stitch-") as tmp,
+        _SourcePool(paths, workers) as pool,
+    ):
+
+        def place(sources: _Sources, k: int) -> _Footprint:
+            return _footprint(sources[k], paths[k].name, crs, res, bounds)
+
+        footprints = list(pool.map(place, range(len(paths)), ahead=len(paths)))
         staging = Path(tmp) / "stitched.tif"
         gtiff = {
             "driver": "GTiff",
@@ -255,6 +266,7 @@ def _stitch_one(
             "blockysize": 512,
             "compress": "zstd",
             "BIGTIFF": "IF_SAFER",
+            "NUM_THREADS": "ALL_CPUS",
         }
         # The depth is exact, since every burst is read whole, so the cap is never reached.
         cap = max(height, width) + 1
@@ -264,7 +276,7 @@ def _stitch_one(
         if models is not None:
             # The darkened edge would bias the overlaps whether or not the output keeps it.
             esd_trim = _mosaic.auto_edge_trim_px(tags, coherence=True, grid_spacing=res)
-            blocks = _esd_blocks(sources, footprints, models, grid, esd_trim, cap)
+            blocks = _esd_blocks(pool, footprints, models, grid, esd_trim, cap)
             estimate = _estimate_shift(blocks)
             if estimate.shift is not None:
                 correction = _Correction(models, estimate.shift, grid)
@@ -295,15 +307,25 @@ def _stitch_one(
             perpendicular_baseline_m=baseline,
             esd=estimate,
         )
+        windows = [
+            Window(col, row, min(_BLOCK, width - col), min(_BLOCK, height - row))
+            for row in range(0, height, _BLOCK)
+            for col in range(0, width, _BLOCK)
+        ]
+
+        def stitch_block(
+            sources: _Sources, block: Window
+        ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+            return _stitch_block(
+                stitched, members, sources, footprints, block, trim_px, cap, correction
+            )
+
+        # Blocks are mosaicked in parallel and written in order, by this thread alone.
         with rasterio_open(staging, "w", **gtiff) as dst_ds:
-            for row in range(0, height, _BLOCK):
-                for col in range(0, width, _BLOCK):
-                    block = Window(col, row, min(_BLOCK, width - col), min(_BLOCK, height - row))
-                    phase, coherence = _stitch_block(
-                        stitched, members, sources, footprints, block, trim_px, cap, correction
-                    )
-                    dst_ds.write(phase, 1, window=block)
-                    dst_ds.write(coherence, 2, window=block)
+            mosaicked = pool.map(stitch_block, windows, ahead=2 * workers)
+            for block, (phase, coherence) in zip(windows, mosaicked, strict=True):
+                dst_ds.write(phase, 1, window=block)
+                dst_ds.write(coherence, 2, window=block)
         rewrite_tiff(
             staging,
             dst,
@@ -316,8 +338,128 @@ def _stitch_one(
         )
 
 
+# More threads would mostly wait: the writing thread and GDAL's compression
+# threads limit the gain first.
+_MAX_WORKERS = 8
+
+# Handles all threads together keep open, well below macOS's default limit of
+# 256 open files. Reopening a burst takes about 15 ms, and the cap is wide of
+# the bursts one row of blocks crosses, so a thread seldom reopens one.
+_OPEN_HANDLES = 128
+
+
+def _workers() -> int:
+    """Return the threads a stitch reads and mosaics with: one per usable CPU, at most 8."""
+    # os.cpu_count counts CPUs the process may not run on.
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    return max(1, min(_MAX_WORKERS, cpus or 1))
+
+
+class _Sources:
+    """One thread's handles on the bursts' rasters, opened on use and all closed past a cap."""
+
+    def __init__(self, paths: Sequence[Path | UPath], cap: int) -> None:
+        self._paths = paths
+        self._cap = cap
+        self._stack = ExitStack()
+        self._open: dict[int, DatasetReader] = {}
+
+    def __getitem__(self, k: int) -> DatasetReader:
+        if k not in self._open:
+            if len(self._open) >= self._cap:
+                # Each handle holds a rasterio environment nested in the one
+                # before, so they can only be closed newest first.
+                self.close()
+            self._open[k] = self._stack.enter_context(rasterio_open(self._paths[k]))
+        return self._open[k]
+
+    def close(self) -> None:
+        """Close every handle, newest first."""
+        self._stack.close()
+        self._open.clear()
+
+
+type _Task = tuple[Future[Any], Callable[[_Sources, Any], Any], Any]
+
+
+class _SourcePool:
+    """Worker threads that each open, use and close their own handles on the bursts.
+
+    A GDAL dataset must not be read from two threads at once, and freezebase
+    opens each in a rasterio environment of the opening thread, which only that
+    thread can close.
+    """
+
+    def __init__(self, paths: Sequence[Path | UPath], workers: int) -> None:
+        self._paths = paths
+        self._cap = max(1, _OPEN_HANDLES // workers)
+        self._tasks: queue.SimpleQueue[_Task | None] = queue.SimpleQueue()
+        self._threads: list[threading.Thread] = []
+        try:
+            for _ in range(workers):
+                thread = threading.Thread(target=self._work, daemon=True)
+                thread.start()
+                self._threads.append(thread)
+        except BaseException:
+            self._stop()
+            raise
+
+    def _work(self) -> None:
+        sources = _Sources(self._paths, self._cap)
+        try:
+            while (task := self._tasks.get()) is not None:
+                future, fn, item = task
+                try:
+                    future.set_result(fn(sources, item))
+                except BaseException as err:  # noqa: BLE001 - handed to the caller
+                    future.set_exception(err)
+        finally:
+            sources.close()
+
+    def map[T, R](
+        self, fn: Callable[[_Sources, T], R], items: Iterable[T], *, ahead: int
+    ) -> Iterator[R]:
+        """Yield ``fn(sources, item)`` for each item in order, at most ``ahead`` in flight."""
+        pending: deque[Future[R]] = deque()
+        for item in items:
+            future: Future[R] = Future()
+            self._tasks.put((future, fn, item))
+            pending.append(future)
+            if len(pending) >= ahead:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+    def _stop(self) -> None:
+        """Cancel the tasks no thread has started, then end every thread."""
+        # After an error, the queue may still hold a whole stage's reads.
+        while True:
+            try:
+                task = self._tasks.get_nowait()
+            except queue.Empty:
+                break
+            if task is not None:
+                task[0].cancel()
+        for _ in self._threads:
+            self._tasks.put(None)
+        for thread in self._threads:
+            thread.join()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._stop()
+
+
 # Rows and columns of the stitched raster mosaicked at a time, which bounds
-# the memory a stitch takes however many bursts it joins. GDAL's block cache
+# the memory a stitch takes however many bursts it joins, to about 100 MB per
+# thread where six bursts meet. GDAL's block cache
 # (GDAL_CACHEMAX, 5 % of RAM by default) then holds the largest share.
 _BLOCK = 1024
 
@@ -343,7 +485,7 @@ def _footprint(
 def _stitch_block(
     stitched: StitchedInterferogram,
     members: Sequence[InterferogramProduct],
-    sources: Sequence[DatasetReader],
+    sources: _Sources,
     footprints: Sequence[_Footprint],
     block: Window,
     trim_px: int,
@@ -427,7 +569,7 @@ class _Correction:
 
 
 def _esd_blocks(
-    sources: Sequence[DatasetReader],
+    pool: _SourcePool,
     footprints: Sequence[_Footprint],
     models: Sequence[DopplerCentroid],
     grid: _Grid,
@@ -437,8 +579,8 @@ def _esd_blocks(
     """Cut every overlap of two bursts into square blocks of the stitched grid."""
     side = max(1, round(BLOCK_SIZE_M / grid.res))
     min_pixels = _min_block_pixels(grid.res)
-    blocks = []
-    for i, j in combinations(range(len(sources)), 2):
+    tiles = []
+    for i, j in combinations(range(len(footprints)), 2):
         overlap = _intersection(footprints[i].window, footprints[j].window)
         if overlap is None:
             continue
@@ -451,16 +593,19 @@ def _esd_blocks(
             for col in range(col0 - col0 % side, col1, side):
                 top, left = max(row, row0), max(col, col0)
                 tile = Window(left, top, min(col + side, col1) - left, min(row + side, row1) - top)
-                block = _esd_block(
-                    sources, footprints, models, grid, (i, j), tile, trim_px, cap, min_pixels
-                )
-                if block is not None:
-                    blocks.append(block)
-    return blocks
+                tiles.append(((i, j), tile))
+
+    def sum_tile(sources: _Sources, seam_tile: tuple[tuple[int, int], Window]) -> _EsdBlock | None:
+        seam, tile = seam_tile
+        return _esd_block(sources, footprints, models, grid, seam, tile, trim_px, cap, min_pixels)
+
+    return [
+        block for block in pool.map(sum_tile, tiles, ahead=len(tiles) + 1) if block is not None
+    ]
 
 
 def _esd_block(
-    sources: Sequence[DatasetReader],
+    sources: _Sources,
     footprints: Sequence[_Footprint],
     models: Sequence[DopplerCentroid],
     grid: _Grid,
