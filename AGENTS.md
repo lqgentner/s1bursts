@@ -1,6 +1,6 @@
 # s1bursts development guide
 
-s1bursts downloads Sentinel-1 SLC bursts from the CDSE APIs and turns them into RTC, GTC and coherence products with ESA SNAP GPT, then composites them per MGRS cell. Its main method is local resolution weighting (LRW): composites weight each acquisition by how finely it resolves the terrain at each pixel, following Small et al. (2022), with an extension to coherence. The [user guide](user_guide/) explains the product model and the API.
+s1bursts downloads Sentinel-1 SLC bursts from the CDSE APIs and turns them into RTC, GTC, coherence and interferogram products with ESA SNAP GPT. It composites the first three per MGRS cell and stitches interferograms per orbit and pair. Its main method is local resolution weighting (LRW): composites weight each acquisition by how finely it resolves the terrain at each pixel, following Small et al. (2022), with an extension to coherence. The [user guide](user_guide/) explains the product model and the API.
 
 This file is loaded into every agent session, so each line costs context. A short reason belongs in the comment next to the code it explains. Reasoning that spans modules, measurements and ruled-out causes go in `docs/design/`, one file per topic, which agents read on demand. Add at most a pointer here.
 
@@ -25,8 +25,9 @@ This file is loaded into every agent session, so each line costs context. A shor
 | Burst extractor parity with CDSE | `burst_extractor.py` module docstring |
 | Product design, band names, metadata tags | `docs/design/products.md`, `product_tags.py` module docstring |
 | Composite input checks, skipping existing products | `docs/design/composites.md` |
-| LRW method, weights and quality layers | `resolution_weighter.py` module docstring, `user_guide/14-resolution-weighting.qmd` |
+| LRW method, weights and quality layers | `resolution_weighter.py` module docstring, `user_guide/15-resolution-weighting.qmd` |
 | Burst-edge trim and overlap seams | `docs/design/burst-overlaps.md` |
+| Interferograms, stitching and seam phase | `docs/design/interferograms.md` |
 | Error classes and which ones stop a batch | `errors.py` module docstring |
 | Validation against OPERA and HyP3 | `tests/fixtures/REFERENCE.md` |
 
@@ -51,7 +52,7 @@ uv run pyrefly check
 - Add or update tests for behavior changes. A bug fix includes a regression test.
 - Unit tests run offline: network, credentials, the burst map and SNAP are mocked. Unexpected warnings fail the suite. Add a narrow `ignore` with its reason rather than widening the filter.
 - Patch and project coverage must both stay at 90 % or more: `uv run pytest --cov=s1bursts --cov-branch --cov-report=term-missing`.
-- After changing a Markdown or Quarto file, run Vale. When it reports a correct term, add it to `.vale/styles/config/vocabularies/s1bursts/accept.txt`. An inline comment cannot turn off a package rule, so reword a false positive or turn the rule off for that file in `.vale.ini`. A frozen user-guide page shows a text change only after it is refreshed (see `user_guide/16-contributing.qmd`).
+- After changing a Markdown or Quarto file, run Vale. When it reports a correct term, add it to `.vale/styles/config/vocabularies/s1bursts/accept.txt`. An inline comment cannot turn off a package rule, so reword a false positive or turn the rule off for that file in `.vale.ini`. A frozen user-guide page shows a text change only after it is refreshed (see `user_guide/17-contributing.qmd`).
 
   ```bash
   uv run vale sync

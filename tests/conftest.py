@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.validation_toolchain import ANNOTATED_ORBIT_SKIP
+
 if TYPE_CHECKING:
     from collections.abc import Generator
 
@@ -56,6 +58,8 @@ def pytest_runtest_makereport(
 
     # For a skip, longrepr is a (path, lineno, reason) tuple.
     reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
+    if ANNOTATED_ORBIT_SKIP in reason:
+        return report
     report.outcome = "failed"
     report.longrepr = (
         f"{item.nodeid} was skipped while {variable} is set.\n"

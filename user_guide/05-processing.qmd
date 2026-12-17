@@ -93,9 +93,33 @@ The product contains the coherence magnitude: the absolute value of the complex
 correlation between the two acquisitions, estimated over a small window of
 neighboring pixels set by `CoherenceConfig(window=...)`. A larger window gives
 smoother values at a coarser resolution. The phase of the correlation is not
-kept, and s1bursts makes no interferograms. ASF's
+kept.
+
+## Interferograms
+
+`create_interferograms()` keeps the phase as well. It takes the same pairs
+and writes the real and imaginary parts of the interferogram beside the
+coherence. `stitch_interferograms()` then joins the bursts of one orbit and
+pair into one raster of wrapped phase:
+
+```{.python}
+from s1bursts import stitch_interferograms
+
+interferograms = processor.create_interferograms(pairs, crs="auto")
+stitched = stitch_interferograms(interferograms.products, fm)
+```
+
+Orbits and the DEM leave the two acquisitions of a pair slightly misaligned
+along the track, which steps the phase where two bursts overlap. Stitching
+measures that misalignment in the overlaps and removes it from every burst,
+with Enhanced Spectral Diversity (Prats-Iraola et al., 2012[^prats];
+Yagüe-Martínez et al., 2016[^yague]); `esd=False` turns this off.
+
+The [interferogram tutorial](etna-interferogram.qmd) shows both steps.
+Interferograms are experimental, and the phase is wrapped. Its fringes match
+ASF's
 [HyP3 burst InSAR](https://hyp3-docs.asf.alaska.edu/guides/burst_insar_product_guide)
-products cover the same bursts with wrapped and unwrapped phase.
+products of the same bursts, which also offer unwrapped phase.
 
 ## Run several jobs at once
 
@@ -148,3 +172,14 @@ instead.
 [^small]: Small, D. (2011). Flattening gamma: Radiometric terrain correction
     for SAR imagery. *IEEE Transactions on Geoscience and Remote Sensing*,
     49(8), 3081–3093. <https://doi.org/10.1109/TGRS.2011.2120616>
+
+[^prats]: Prats-Iraola, P., Scheiber, R., Marotti, L., Wollstadt, S., &
+    Reigber, A. (2012). TOPS interferometry with TerraSAR-X. *IEEE
+    Transactions on Geoscience and Remote Sensing*, 50(8), 3179–3188.
+    <https://doi.org/10.1109/TGRS.2011.2178247>
+
+[^yague]: Yagüe-Martínez, N., Prats-Iraola, P., Rodríguez González, F.,
+    Brcic, R., Shau, R., Geudtner, D., Eineder, M., & Bamler, R. (2016).
+    Interferometric processing of Sentinel-1 TOPS data. *IEEE Transactions on
+    Geoscience and Remote Sensing*, 54(4), 2220–2234.
+    <https://doi.org/10.1109/TGRS.2015.2497902>

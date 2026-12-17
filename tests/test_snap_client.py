@@ -33,8 +33,9 @@ from s1bursts.errors import (
     ProductSettingsMismatchError,
     SnapProcessingError,
 )
+from s1bursts.esd import DopplerCentroid
 from s1bursts.filemanager import FileManager
-from s1bursts.product import CoherenceProduct, GTCProduct, RTCProduct
+from s1bursts.product import CoherenceProduct, GTCProduct, InterferogramProduct, RTCProduct
 from s1bursts.product_tags import RasterMetadata
 from s1bursts.snap_client import (
     SNAPClient,
@@ -42,7 +43,9 @@ from s1bursts.snap_client import (
     _decode,
     _describe_exit,
     _extract_gpt_error,
+    _quiet_staging_reads,
     _resolve_gpt_path,
+    _warn_if_annotated_orbit,
     external_dem_needs_half_pixel_shift,
     snap_dem_module_version,
     snap_version,
@@ -52,9 +55,11 @@ from s1bursts.snap_graph import (
     NODATA_SENTINEL,
     CoherenceConfig,
     GTCConfig,
+    InterferogramConfig,
     RTCConfig,
 )
 from s1bursts.summary import ErrorResult, OkResult
+from tests.esd_annotation import annotation, expected_doppler, write_slc
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -225,6 +230,55 @@ class _SnapInstall:
 @pytest.fixture
 def snap_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _SnapInstall:
     return _SnapInstall(tmp_path, monkeypatch)
+
+
+def _write_ephemeris_jar(modules: Path, version: str) -> None:
+    """Write the microwave toolbox's ``sar-io-ephemeris`` jar declaring ``version``."""
+    modules.mkdir(parents=True)
+    with zipfile.ZipFile(modules / "eu-esa-microwavetbx-sar-io-ephemeris.jar", "w") as archive:
+        archive.writestr("META-INF/MANIFEST.MF", _manifest(version))
+
+
+class TestAnnotatedOrbitWarning:
+    """SNAP 14.0.0 to 14.0.2 get interferogram phase wrong, which users are told."""
+
+    def test_an_affected_toolbox_is_warned_about(
+        self, snap_install: _SnapInstall, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_ephemeris_jar(snap_install.root / "install" / "microwavetbx" / "modules", "14.0.2")
+
+        _warn_if_annotated_orbit(snap_install.gpt, (14, 0, 0))
+
+        assert "phase is wrong" in caplog.text
+        assert "microwave toolbox 14.0.2" in caplog.text
+
+    def test_an_unknown_toolbox_version_is_warned_about(
+        self, snap_install: _SnapInstall, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _warn_if_annotated_orbit(snap_install.gpt, (14, 0, 0))
+
+        assert "of unknown version" in caplog.text
+
+    def test_the_fix_in_the_userdir_silences_it(
+        self, snap_install: _SnapInstall, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_ephemeris_jar(snap_install.root / "install" / "microwavetbx" / "modules", "14.0.2")
+        _write_ephemeris_jar(snap_install.home / ".snap" / "system" / "modules", "14.0.3")
+
+        _warn_if_annotated_orbit(snap_install.gpt, (14, 0, 0))
+
+        assert caplog.text == ""
+
+    @pytest.mark.parametrize("version", [(13, 0, 0), (15, 0, 0), None])
+    def test_other_snap_versions_are_not_warned_about(
+        self,
+        snap_install: _SnapInstall,
+        caplog: pytest.LogCaptureFixture,
+        version: tuple[int, ...] | None,
+    ) -> None:
+        _warn_if_annotated_orbit(snap_install.gpt, version)
+
+        assert caplog.text == ""
 
 
 class TestSnapDemModuleVersion:
@@ -765,6 +819,45 @@ class TestFinalizeProduct:
             assert ds.units == ("linear power",)
             assert np.array_equal(ds.read(1), data, equal_nan=True)
 
+    def test_records_the_doppler_centroid_of_the_primary(
+        self, client: SNAPClient, tmp_path: Path
+    ) -> None:
+        """Fitted over the grid SNAP wrote, so stitching can apply ESD without the SLC."""
+        staging = tmp_path / "staging.tif"
+        product = tmp_path / "final.tif"
+        self._write_staging(staging, np.ones((1, 200, 400), dtype=np.float32))
+        primary = write_slc(tmp_path / "primary.zip")
+
+        client._finalize_product(
+            staging,
+            product,
+            metadata=RasterMetadata(
+                tags={"DOPPLER_CENTROID": "N/A"}, band_names=["coherence"], units=[""]
+            ),
+            doppler_from=primary,
+        )
+
+        with rasterio.open(product) as ds:
+            model = DopplerCentroid.from_tag(ds.tags()["DOPPLER_CENTROID"])
+        # Inside the 4 x 2 km staging grid.
+        x, y = np.array([400_500.0, 403_500.0]), np.array([5_198_500.0, 5_199_500.0])
+        np.testing.assert_allclose(model(x, y), expected_doppler(x, y), atol=1.0)
+
+    def test_an_annotation_without_the_doppler_fails_the_item(
+        self, client: SNAPClient, tmp_path: Path
+    ) -> None:
+        staging = tmp_path / "staging.tif"
+        self._write_staging(staging, np.ones((1, 2, 2), dtype=np.float32))
+        primary = write_slc(tmp_path / "primary.zip", annotation(bursts=2))
+
+        with pytest.raises(SnapProcessingError, match="cannot fit the Doppler centroid"):
+            client._finalize_product(
+                staging,
+                tmp_path / "final.tif",
+                metadata=RasterMetadata(tags={}, band_names=["coherence"], units=[""]),
+                doppler_from=primary,
+            )
+
     def test_band_count_mismatch_raises_before_writing(
         self,
         client: SNAPClient,
@@ -806,9 +899,7 @@ class TestFinalizeProduct:
         client._finalize_product(
             staging,
             product,
-            metadata=RasterMetadata(
-                tags={}, band_names=["gamma0", "scattering_area"], units=["", ""]
-            ),
+            metadata=RasterMetadata(tags={}, band_names=["ifg_real", "ifg_imag"], units=["", ""]),
             normalize_nodata=True,
         )
 
@@ -880,6 +971,32 @@ class TestRejectsNonUtmCrs:
         with pytest.raises(ValueError, match="must be a WGS 84 / UTM zone"):
             client.create_coherence(pair, crs="EPSG:3035", config=CoherenceConfig())
 
+    def test_interferogram(self, client: SNAPClient) -> None:
+        pair = BurstPair(_make_burst("2022-01-01"), _make_burst("2022-01-13"))
+
+        with pytest.raises(ValueError, match="must be a WGS 84 / UTM zone"):
+            client.create_interferogram(pair, crs=4326, config=InterferogramConfig())
+
+
+def test_pair_methods_reject_each_others_config(client: SNAPClient) -> None:
+    """Refused before GPT runs: a graph built from the other config makes another product."""
+    pair = BurstPair(_make_burst("2022-01-01"), _make_burst("2022-01-13"))
+
+    with (
+        patch.object(client, "_run_gpt") as run_gpt,
+        pytest.raises(TypeError, match="must be a CoherenceConfig"),
+    ):
+        # pyrefly: ignore [bad-argument-type]  # the wrong type is what is under test
+        client.create_coherence(pair, crs=32632, config=InterferogramConfig())
+    run_gpt.assert_not_called()
+    with (
+        patch.object(client, "_run_gpt") as run_gpt,
+        pytest.raises(TypeError, match="must be an InterferogramConfig"),
+    ):
+        # pyrefly: ignore [bad-argument-type]  # the wrong type is what is under test
+        client.create_interferogram(pair, crs=32632, config=CoherenceConfig())
+    run_gpt.assert_not_called()
+
 
 class TestAutoCrs:
     """``crs="auto"`` geocodes each burst or pair in the UTM zone of its footprint."""
@@ -909,9 +1026,29 @@ class TestAutoCrs:
 
         with patch.object(client, "_run_gpt"), patch.object(client, "_finalize_product"):
             coherence = client.create_coherence(pair, crs="auto", config=CoherenceConfig())
+            interferogram = client.create_interferogram(
+                pair, crs="auto", config=InterferogramConfig()
+            )
 
         assert isinstance(coherence, OkResult)
-        assert coherence.result.crs == CRS.from_epsg(32631)
+        assert isinstance(interferogram, OkResult)
+        assert coherence.result.crs == interferogram.result.crs == CRS.from_epsg(32631)
+
+    def test_the_annotated_orbit_is_checked_once_per_client(self, client: SNAPClient) -> None:
+        pair = BurstPair(_make_burst("2022-01-01"), _make_burst("2022-01-13"))
+
+        with (
+            patch.object(client, "_run_gpt"),
+            patch.object(client, "_finalize_product"),
+            patch("s1bursts.snap_client._warn_if_annotated_orbit") as warn,
+        ):
+            client.create_coherence(pair, crs=32632, config=CoherenceConfig())
+            for _ in range(2):
+                client.create_interferogram(pair, crs=32632, config=InterferogramConfig())
+
+        warn.assert_called_once_with(
+            client.config.resolved_gpt_path, client.config.resolved_snap_version
+        )
 
     def test_a_footprint_outside_the_utm_zones_fails_that_item(self, client: SNAPClient) -> None:
         polar = replace(_make_burst("2022-01-01"), _geometry=shapely.box(10.0, 84.5, 11.0, 85.5))
@@ -922,6 +1059,7 @@ class TestAutoCrs:
                 client.create_backscatter(polar, crs="auto", config=GTCConfig()),
                 client.create_backscatter(polar, crs="auto", config=RTCConfig()),
                 client.create_coherence(pair, crs="auto", config=CoherenceConfig()),
+                client.create_interferogram(pair, crs="auto", config=InterferogramConfig()),
             ]
 
         # Previously raised, stopping a batch over every other burst.
@@ -943,8 +1081,8 @@ class TestAutoCrs:
 
 def _write_tagged(
     client: SNAPClient,
-    product: RTCProduct | GTCProduct | CoherenceProduct,
-    config: RTCConfig | GTCConfig | CoherenceConfig,
+    product: RTCProduct | GTCProduct | CoherenceProduct | InterferogramProduct,
+    config: RTCConfig | GTCConfig | CoherenceConfig | InterferogramConfig,
     *,
     snap_version: tuple[int, ...] | None = None,
     tagged: bool = True,
@@ -1140,9 +1278,60 @@ class TestCreateCoherence:
         assert result.source is pair
 
 
+class TestCreateInterferogram:
+    CRS_UTM32 = CRS("EPSG:32632")
+
+    def _make_pair(self) -> BurstPair:
+        return BurstPair(_make_burst("2022-01-01"), _make_burst("2022-01-13"))
+
+    def test_creates_interferogram_product(self, client: SNAPClient) -> None:
+        with (
+            patch.object(client, "_run_gpt") as mock_gpt,
+            patch.object(client, "_finalize_product") as mock_finalize,
+        ):
+            result = client.create_interferogram(
+                self._make_pair(),
+                crs=self.CRS_UTM32,
+                config=InterferogramConfig(),
+            )
+
+        assert isinstance(result, OkResult)
+        assert mock_gpt.call_count == 1
+        metadata = mock_finalize.call_args.kwargs["metadata"]
+        assert metadata.band_names == ["ifg_real", "ifg_imag", "coherence"]
+
+    def test_write_failure_returns_error_result(self, client: SNAPClient) -> None:
+        pair = self._make_pair()
+
+        with (
+            patch.object(client, "_run_gpt"),
+            patch.object(
+                client,
+                "_finalize_product",
+                side_effect=RasterWriteError("write failed"),
+            ),
+        ):
+            result = client.create_interferogram(
+                pair,
+                crs=self.CRS_UTM32,
+                config=InterferogramConfig(),
+            )
+
+        assert isinstance(result, ErrorResult)
+        assert isinstance(result.error, SnapProcessingError)
+        assert isinstance(result.error.__cause__, RasterWriteError)
+        assert result.source is pair
+
+
+@pytest.mark.parametrize(
+    ("method", "config"),
+    [("create_coherence", CoherenceConfig()), ("create_interferogram", InterferogramConfig())],
+)
 def test_missing_burst_map_for_the_secondary_propagates(
     client: SNAPClient,
     tmp_path: Path,
+    method: str,
+    config: CoherenceConfig | InterferogramConfig,
 ) -> None:
     """A missing burst map affects every pair, so it stops the run."""
     # Previously the FileNotFoundError raised while staging the secondary SLC
@@ -1166,7 +1355,7 @@ def test_missing_burst_map_for_the_secondary_propagates(
         patch.object(client, "_run_gpt") as mock_gpt,
         pytest.raises(BurstMapUnavailableError, match="not downloaded"),
     ):
-        client.create_coherence(pair, crs=CRS("EPSG:32632"), config=CoherenceConfig())
+        getattr(client, method)(pair, crs=CRS("EPSG:32632"), config=config)
 
     mock_gpt.assert_not_called()
 
@@ -1177,10 +1366,12 @@ def _create(client: SNAPClient, method: str) -> ErrorResult | OkResult[Any]:
     if method == "create_backscatter":
         return client.create_backscatter(_make_burst("2022-01-01"), crs, config=RTCConfig())
     pair = BurstPair(_make_burst("2022-01-01"), _make_burst("2022-01-13"))
-    return client.create_coherence(pair, crs, config=CoherenceConfig())
+    if method == "create_coherence":
+        return client.create_coherence(pair, crs, config=CoherenceConfig())
+    return client.create_interferogram(pair, crs, config=InterferogramConfig())
 
 
-_CREATE_METHODS = ["create_backscatter", "create_coherence"]
+_CREATE_METHODS = ["create_backscatter", "create_coherence", "create_interferogram"]
 
 
 @pytest.mark.parametrize("method", _CREATE_METHODS)
@@ -1872,3 +2063,18 @@ class TestTimeout:
 
         with pytest.raises(ConfigurationError, match="SNAP_TIMEOUT"):
             SNAPConfig(bin=snap_bin)
+
+
+def test_overlapping_staging_reads_restore_the_rasterio_level() -> None:
+    """Workers leave a quiet section in any order, and the level ends where it began."""
+    rasterio_logger = logging.getLogger("rasterio")
+    before = rasterio_logger.level
+    first, second = _quiet_staging_reads(), _quiet_staging_reads()
+
+    first.__enter__()
+    second.__enter__()
+    first.__exit__(None, None, None)
+    assert rasterio_logger.level == logging.ERROR
+    second.__exit__(None, None, None)
+
+    assert rasterio_logger.level == before

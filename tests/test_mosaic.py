@@ -134,6 +134,27 @@ class TestAutoEdgeTrim:
         }
         assert auto_edge_trim_px(tags, coherence=True, grid_spacing=10.0) == expected
 
+    @pytest.mark.parametrize(
+        ("looks", "expected"),
+        # The window alone loses 5 px: narrower looks change nothing, wider ones win.
+        [((2, 1), 5), ((10, 2), 8)],
+    )
+    def test_multilooked_coherence_loses_the_wider_of_both(
+        self, looks: tuple[int, int], expected: int
+    ) -> None:
+        tags = {
+            "COHERENCE_WINDOW_RANGE": "25",
+            "COHERENCE_WINDOW_AZIMUTH": "5",
+            "MULTILOOK_RANGE": str(looks[0]),
+            "MULTILOOK_AZIMUTH": str(looks[1]),
+        }
+        assert auto_edge_trim_px(tags, coherence=True, grid_spacing=10.0) == expected
+
+    def test_single_look_coherence_ignores_the_multilook_rule(self) -> None:
+        # The multilook rule alone gives 6 px at this spacing, the window 5.
+        tags = {"COHERENCE_WINDOW_RANGE": "2", "COHERENCE_WINDOW_AZIMUTH": "1"}
+        assert auto_edge_trim_px(tags, coherence=True, grid_spacing=5.0) == 5
+
     def test_coherence_needs_the_window(self) -> None:
         with pytest.raises(KeyError, match="COHERENCE_WINDOW_RANGE"):
             auto_edge_trim_px({}, coherence=True, grid_spacing=10.0)

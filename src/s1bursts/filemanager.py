@@ -36,11 +36,13 @@ from s1bursts.product import (
     CohPassComposite,
     GTCPassComposite,
     GTCProduct,
+    InterferogramProduct,
     Layer,
     MGRSTileProduct,
     RTCLRWComposite,
     RTCPassComposite,
     RTCProduct,
+    StitchedInterferogram,
     _utm_zone_crs,
 )
 from s1bursts.query import (
@@ -173,6 +175,9 @@ _PASS = FieldSpec(
 )
 # A pass composite names its direction as a token of its own, "S1_RTC_COMP_A".
 _COMPOSITE_PASS = _PASS._replace(sep="_")
+# A stitched interferogram marks its track with a letter, "O066D", so that its
+# name cannot be read as a per-burst one.
+_STITCHED_ORBIT = _TRACK_ORBIT._replace(sep="")
 _BASELINE = FieldSpec(
     "baseline_days", "{:02d}".format, r"\d{2}", int, wildcard="??", sep="", check=_int_from(1)
 )
@@ -210,7 +215,8 @@ _PASS_LAYER = _LRW_LAYER._replace(pattern=r"(?:_QA-NUM)?")
 # Per-product-type field lists
 _SLC_FIELDS = (_TRACK_ORBIT, _PASS, _BURST, _SWATH, _POL, _DATE)
 _BACKSCATTER_FIELDS = (_TRACK_ORBIT, _PASS, _BURST, _SWATH, _POL, _DATE, _UTM)
-_COHERENCE_FIELDS = (_TRACK_ORBIT, _PASS, _BURST, _SWATH, _POL, _DATE_P, _DATE_S, _UTM)
+_COREGISTERED_FIELDS = (_TRACK_ORBIT, _PASS, _BURST, _SWATH, _POL, _DATE_P, _DATE_S, _UTM)
+_STITCHED_FIELDS = (_STITCHED_ORBIT, _PASS, _POL, _DATE_P, _DATE_S)
 _MGRS_FIELDS = (_MGRS, _POL, _SDATE, _EDATE)
 
 
@@ -232,9 +238,18 @@ class _BurstProductFilters(_SLCFilters, total=False):
     crs: CRSInput | None
 
 
-class _CoherenceFilters(_BurstProductFilters, total=False):
-    """Filters of coherence products."""
+class _PairProductFilters(_BurstProductFilters, total=False):
+    """Filters of coherence and interferogram products."""
 
+    baseline_days: int | None
+
+
+class _StitchedFilters(TypedDict, total=False):
+    """Filters of stitched interferograms."""
+
+    rel_orbit_number: int | None
+    pass_direction: PassDirection | None
+    polarization: Polarization | None
     baseline_days: int | None
 
 
@@ -280,7 +295,8 @@ class _NameFormat(NamedTuple):
 
 _SLC = frozenset(_SLCFilters.__optional_keys__)
 _PER_BURST = frozenset(_BurstProductFilters.__optional_keys__)
-_COHERENCE = frozenset(_CoherenceFilters.__optional_keys__)
+_PAIR = frozenset(_PairProductFilters.__optional_keys__)
+_STITCHED = frozenset(_StitchedFilters.__optional_keys__)
 _COMPOSITE = frozenset(_CompositeFilters.__optional_keys__)
 _COH_COMPOSITE = frozenset(_CohCompositeFilters.__optional_keys__)
 _PASS_COMPOSITE = frozenset(_PassCompositeFilters.__optional_keys__)
@@ -297,7 +313,13 @@ _NAME_FORMATS: dict[type, _NameFormat] = {
     RTCProduct: _NameFormat(("S1_RTC", *_BACKSCATTER_FIELDS), _PER_BURST, "prod_dir", _BURST_DATE),
     GTCProduct: _NameFormat(("S1_GTC", *_BACKSCATTER_FIELDS), _PER_BURST, "prod_dir", _BURST_DATE),
     CoherenceProduct: _NameFormat(
-        ("S1_COH", _BASELINE, *_COHERENCE_FIELDS), _COHERENCE, "prod_dir", _PAIR_DATE
+        ("S1_COH", _BASELINE, *_COREGISTERED_FIELDS), _PAIR, "prod_dir", _PAIR_DATE
+    ),
+    InterferogramProduct: _NameFormat(
+        ("S1_IFG", _BASELINE, "_CMPLX", *_COREGISTERED_FIELDS), _PAIR, "prod_dir", _PAIR_DATE
+    ),
+    StitchedInterferogram: _NameFormat(
+        ("S1_IFG", _BASELINE, "_O", *_STITCHED_FIELDS), _STITCHED, "comp_dir", _PAIR_DATE
     ),
     RTCLRWComposite: _NameFormat(
         ("S1_RTC_LRW", _LRW_LAYER, *_MGRS_FIELDS), _COMPOSITE, "comp_dir", _PERIOD
@@ -420,7 +442,7 @@ _LEGACY_NAMES = {
         " and BurstCatalog.download() downloads again.",
     ),
     "prod_dir": (
-        re.compile(r"S1_(?:RTC|GTC|COH\d{2})_\d{3}_\d{6}_(?:IW|EW)\d_.*\.tif"),
+        re.compile(r"S1_(?:RTC|GTC|COH\d{2}|IFG\d{2}_CMPLX)_\d{3}_\d{6}_(?:IW|EW)\d_.*\.tif"),
         "per-burst products",
         ". Process them again with this version.",
     ),
@@ -446,7 +468,7 @@ class FileManager:
     prod_dir
         Directory for processed products. Defaults to ``base_dir/s1-prod``.
     comp_dir
-        Directory for composites. Defaults to ``base_dir/s1-comp``.
+        Directory for composites and stitched interferograms. Defaults to ``base_dir/s1-comp``.
 
     Raises
     ------
@@ -462,7 +484,7 @@ class FileManager:
     prod_dir: Path | UPath
     """Directory for processed products."""
     comp_dir: Path | UPath
-    """Directory for composites."""
+    """Directory for composites and stitched interferograms."""
 
     def __init__(
         self,
@@ -525,13 +547,21 @@ class FileManager:
         **filters: Unpack[_BurstProductFilters],
     ) -> list[B]: ...
     @overload
-    def find(
+    def find[P: (CoherenceProduct, InterferogramProduct)](
         self,
-        product_type: type[CoherenceProduct],
+        product_type: type[P],
         *,
         time_range: TimeRange | None = None,
-        **filters: Unpack[_CoherenceFilters],
-    ) -> list[CoherenceProduct]: ...
+        **filters: Unpack[_PairProductFilters],
+    ) -> list[P]: ...
+    @overload
+    def find(
+        self,
+        product_type: type[StitchedInterferogram],
+        *,
+        time_range: TimeRange | None = None,
+        **filters: Unpack[_StitchedFilters],
+    ) -> list[StitchedInterferogram]: ...
     @overload
     def find(
         self,
@@ -587,8 +617,10 @@ class FileManager:
         - ``Burst`` (SLC): ``rel_orbit_number``, ``pass_direction``,
           ``burst_id``, ``sub_swath``, ``polarization``.
         - ``RTCProduct``, ``GTCProduct``: those of ``Burst``, plus ``crs``.
-        - ``CoherenceProduct``: those of ``RTCProduct``, plus
-          ``baseline_days``.
+        - ``CoherenceProduct``, ``InterferogramProduct``: those of
+          ``RTCProduct``, plus ``baseline_days``.
+        - ``StitchedInterferogram``: ``rel_orbit_number``, ``pass_direction``,
+          ``polarization``, ``baseline_days``.
         - ``RTCLRWComposite``: ``mgrs_code``, ``polarization``.
         - ``CohLRWComposite``: ``mgrs_code``, ``polarization``,
           ``baseline_days``.
@@ -611,7 +643,7 @@ class FileManager:
         time_range
             Keep only the products acquired on a day of this window: by
             ``date`` for SLC bursts, RTC and GTC products, by ``date_primary``
-            for coherence products, as
+            for coherence and interferogram products, stitched or not, as
             ``BurstPairCollection.starting_within()`` selects pairs. A
             composite is kept when its whole period, ``start_date`` through
             ``end_date``, lies in the window.
