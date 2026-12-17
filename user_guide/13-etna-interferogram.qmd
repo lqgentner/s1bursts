@@ -58,7 +58,7 @@ The volcano spans two sub-swaths, so each date consists of six bursts.
 ## Process the interferograms
 
 `create_interferograms()` coregisters the two acquisitions of each pair,
-multiplies one with the complex conjugate of the other, and removes the phase
+multiplies one by the complex conjugate of the other, and removes the phase
 that the viewing geometry and the topography cause. The phase of ground
 movement, the atmosphere and noise remains. Multilooking (averaging) 10 by 2
 samples before geocoding reduces the noise.
@@ -83,12 +83,12 @@ degraded edge of each burst and cuts every overlap along its midline, as the
 [composites](compositing.qmd) do. Unlike a composite, the raster keeps the grid
 of the bursts and isn't averaged with other dates.
 
-Each burst is aligned with its pair from the orbits and the DEM. What that
-leaves misaligned along the track would step the phase by a few tenths of a
-radian where two bursts overlap, because the bursts see the overlap at
-different Doppler frequencies. `stitch_interferograms()` measures the
-misalignment from the phase of the overlaps and removes it from every burst
-before joining them (Enhanced Spectral Diversity).
+Even with the precise orbits and the DEM, coregistration leaves a small
+misalignment along the track. Each burst sees the overlap at a different
+Doppler frequency, so this misalignment steps the phase at the burst
+boundaries. `stitch_interferograms()` measures it in the burst overlaps and
+removes it before joining the bursts, with a technique called Enhanced Spectral
+Diversity (ESD). Set `esd=False` to turn it off.
 
 ```{python}
 (stitched,) = stitch_interferograms(interferograms, fm)
@@ -137,7 +137,7 @@ plt.show()
 ## Interpret the result
 
 Each fringe, one full cycle of the colors, is a change of half a radar
-wavelength in the distance between the ground and the satellite: 2.8 cm for
+wavelength in the distance between the ground and the satellite, 2.8 cm for
 Sentinel-1. The phase only shows the movement along the line of sight, here
 that of an ascending pass, which looks east and steeply down.
 
@@ -145,7 +145,7 @@ Fringes surround the summit on every side, in two lobes that meet along a
 north-south line through the summit, where the magma intruded. Several fringes
 follow each other on either flank, so the flanks moved by tens of centimeters
 within the six days. The phase changes in opposite directions on the two
-flanks: they moved apart, one towards the satellite and one away from it.
+flanks: they moved apart, one toward the satellite and one away from it.
 
 At the summit itself the phase is missing. Coherence is low there, likely
 because snow, ash and fresh lava changed the surface between the two dates.
