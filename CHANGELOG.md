@@ -48,6 +48,9 @@ s1bursts can now produce interferograms.
   ```
 - The warning `SNAPConfig` logs for an undetermined SNAP version no longer
   names a product type.
+- Accepts freezebase 0.14 (`freezebase[s3]>=0.11,<0.15`). With it, an output over
+  about 2 GB uncompressed is a BigTIFF; `"bigtiff": "NO"` in the rasterio profile
+  keeps a classic TIFF.
 
 ### Fixed
 
