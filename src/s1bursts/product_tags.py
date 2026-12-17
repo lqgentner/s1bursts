@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
+from s1bursts.esd import BLOCK_SIZE_M, MIN_COHERENCE, MIN_PHASE_CONSISTENCY
 from s1bursts.product import (
     CoherenceProduct,
     CohLRWComposite,
@@ -84,6 +85,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
     from pandas import Timestamp
 
+    from s1bursts.esd import _EsdEstimate
     from s1bursts.product import BackscatterProduct, GeocodedBurst, MGRSTileProduct
 
 
@@ -1052,6 +1054,9 @@ def interferogram_metadata(
 ) -> RasterMetadata:
     """Metadata for a per-burst interferogram product.
 
+    ``DOPPLER_CENTROID`` is written as ``N/A``: the model is fitted over the
+    grid SNAP writes, so the client fills it in once the graph has run.
+
     Parameters
     ----------
     product
@@ -1077,6 +1082,7 @@ def interferogram_metadata(
             phase_ramp_removed="false",
         ),
         "MEASUREMENT_TYPE": "Interferogram",
+        "DOPPLER_CENTROID": UNKNOWN,
     }
     # The complex parts are not a power quantity on their own, so no band has a unit.
     return RasterMetadata(
@@ -1092,7 +1098,7 @@ _STITCHED_UNITS = ("rad", "")
 
 
 def _stitch_settings(
-    bursts: Sequence[InterferogramProduct], burst_edge_trim_px: int
+    bursts: Sequence[InterferogramProduct], burst_edge_trim_px: int, *, esd: bool
 ) -> dict[str, str]:
     """Return the tags that record which bursts a stitched interferogram joins, and how.
 
@@ -1102,7 +1108,32 @@ def _stitch_settings(
     return {
         "STITCHED_BURSTS": ",".join(f"{burst_id}_{sub_swath}" for burst_id, sub_swath in listed),
         "BURST_EDGE_TRIM_PX": str(burst_edge_trim_px),
+        "ESD": _flag(esd),
     }
+
+
+def _esd_tags(estimate: _EsdEstimate) -> dict[str, str]:
+    """Return the tags that record the azimuth shift ESD estimated, and its support."""
+    tags = {
+        "ESD_METHOD": (
+            f"weighted median of the azimuth shifts of {BLOCK_SIZE_M / 1000:g} km "
+            f"burst-overlap blocks of pixels with coherence above {MIN_COHERENCE:g}, "
+            f"accepted at a phase consistency of {MIN_PHASE_CONSISTENCY:g} or more"
+        ),
+        "ESD_AZIMUTH_SHIFT": UNKNOWN
+        if estimate.shift is None
+        else f"{estimate.shift * 1e6:.3f} us",
+        "ESD_BLOCKS": str(estimate.blocks),
+        "ESD_BLOCKS_ACCEPTED": str(estimate.accepted),
+        "ESD_SEAMS": str(estimate.seams),
+        "ESD_SEAM_STEP_MEDIAN": UNKNOWN,
+        "ESD_SEAM_STEP_MAX": UNKNOWN,
+    }
+    if estimate.seam_steps:
+        steps = np.asarray(estimate.seam_steps)
+        tags["ESD_SEAM_STEP_MEDIAN"] = f"{np.median(steps):.3f} rad"
+        tags["ESD_SEAM_STEP_MAX"] = f"{steps.max():.3f} rad"
+    return tags
 
 
 def stitched_interferogram_metadata(
@@ -1112,6 +1143,7 @@ def stitched_interferogram_metadata(
     burst_edge_trim_px: int,
     source_tags: Mapping[str, str] | None = None,
     perpendicular_baseline_m: float | None = None,
+    esd: _EsdEstimate | None = None,
 ) -> RasterMetadata:
     """Metadata for the stitched interferogram of one orbit and pair.
 
@@ -1128,6 +1160,8 @@ def stitched_interferogram_metadata(
     perpendicular_baseline_m
         Mean perpendicular baseline of the bursts in metres, recorded as
         ``N/A`` when unknown.
+    esd
+        The azimuth shift ESD estimated, None when ESD was not requested.
 
     Returns
     -------
@@ -1150,7 +1184,8 @@ def stitched_interferogram_metadata(
         "PIXEL_COORDINATE_CONVENTION": _PIXEL_CONVENTION,
         "MEASUREMENT_TYPE": "Wrapped interferogram",
         "STITCH_METHOD": "midline of each burst overlap, not averaged",
-        **_stitch_settings(bursts, burst_edge_trim_px),
+        **_stitch_settings(bursts, burst_edge_trim_px, esd=esd is not None),
+        **({} if esd is None else _esd_tags(esd)),
         **_inherited(
             source_tags,
             (*_INHERITED_KEYS, *_COHERENCE_INPUT_KEYS),

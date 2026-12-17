@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from freezebase.raster import rasterio_open
 import numpy as np
@@ -14,6 +14,7 @@ from rasterio.transform import from_origin
 from s1bursts import stitch
 from s1bursts.burst import Burst
 from s1bursts.errors import InconsistentInputsError, ProductSettingsMismatchError
+from s1bursts.esd import DopplerCentroid
 from s1bursts.filemanager import FileManager
 from s1bursts.product import CoherenceProduct, InterferogramProduct, StitchedInterferogram
 from s1bursts.stitch import stitch_interferograms
@@ -27,10 +28,14 @@ _UTM32 = CRS("EPSG:32632")
 _RES = 10.0
 # A 15 x 3 window on a 10 m grid trims 4 pixels: its azimuth half-width plus the
 # dark first line, 2.5 x 14 m. The tests disable the trim unless they test it.
+# No Doppler centroid anywhere: ESD finds no lever in any overlap and leaves the
+# phase as it is. The ESD tests give the bursts models of their own.
+_NO_DOPPLER = DopplerCentroid(x0=0.0, y0=0.0, scale=1e4, coefficients=(0.0,) * 10)
 _TAGS = {
     "COHERENCE_WINDOW_RANGE": "15",
     "COHERENCE_WINDOW_AZIMUTH": "3",
     "POLARIZATION": "VV",
+    "DOPPLER_CENTROID": _NO_DOPPLER.to_tag(),
 }
 
 
@@ -181,6 +186,19 @@ def test_edge_trim_follows_the_coherence_window(fm: FileManager) -> None:
     assert np.isnan(phase[100, :4]).all()
     assert np.isfinite(phase[100, 4:56]).all()
     assert np.isnan(phase[100, 56:]).all()
+
+
+def test_a_single_burst_stitches_without_an_esd_warning(
+    fm: FileManager, caplog: pytest.LogCaptureFixture
+) -> None:
+    a = _product(1)
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+
+    [result] = stitch_interferograms([a], fm)
+
+    assert "ESD" not in caplog.text
+    with rasterio_open(fm.get_product_path(result)) as ds:
+        assert ds.tags()["ESD_AZIMUTH_SHIFT"] == "N/A"
 
 
 def test_one_raster_per_orbit_and_pair(fm: FileManager) -> None:
@@ -520,3 +538,136 @@ def test_stitched_product_refuses_an_unknown_pass_direction() -> None:
             date_primary=Timestamp("2026-08-03"),
             date_secondary=Timestamp("2026-08-15"),
         )
+
+
+_SHIFT = 15e-6
+_BASE_PHASE = 0.3
+
+
+def _doppler(hertz: float) -> dict[str, str]:
+    """Tags giving a burst a constant Doppler centroid."""
+    model = DopplerCentroid(x0=0.0, y0=0.0, scale=1e4, coefficients=(hertz,) + (0.0,) * 9)
+    return {"DOPPLER_CENTROID": model.to_tag()}
+
+
+class TestEsd:
+    """Two bursts seen 4.8 kHz apart, misregistered by 15 us: 0.45 rad at the seam."""
+
+    @staticmethod
+    def _pair(fm: FileManager, *, height: int = 800) -> tuple[InterferogramProduct, ...]:
+        a, b = _product(1), _product(2)
+        # A 20-pixel overlap, 800 rows long: four 2.5 km blocks once the edges are trimmed.
+        for product, west, hertz in ((a, 400_000.0, 2400.0), (b, 400_400.0, -2400.0)):
+            _write(
+                fm,
+                product,
+                west=west,
+                width=60,
+                height=height,
+                phase=_BASE_PHASE + 2 * np.pi * hertz * _SHIFT,
+                coherence=0.9,
+                tags=_doppler(hertz),
+            )
+        return a, b
+
+    def test_the_shift_is_found_and_removed(self, fm: FileManager) -> None:
+        a, b = self._pair(fm)
+
+        [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+        with fm.open(result) as ds:
+            phase = ds.read(1)
+            tags = ds.tags()
+        np.testing.assert_allclose(phase, _BASE_PHASE, atol=1e-5)
+        assert tags["ESD"] == "true"
+        assert tags["ESD_AZIMUTH_SHIFT"] == "15.000 us"
+        assert (tags["ESD_BLOCKS"], tags["ESD_BLOCKS_ACCEPTED"], tags["ESD_SEAMS"]) == (
+            "4",
+            "4",
+            "1",
+        )
+        assert tags["ESD_SEAM_STEP_MAX"] == "0.000 rad"
+        assert "phase consistency of 0.7" in tags["ESD_METHOD"]
+
+    def test_without_esd_the_seam_steps(self, fm: FileManager) -> None:
+        a, b = self._pair(fm)
+
+        [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False, esd=False)
+
+        with fm.open(result) as ds:
+            row = ds.read(1)[400]
+            tags = ds.tags()
+        step = 2 * np.pi * 4800.0 * _SHIFT
+        np.testing.assert_allclose(row[:50] - row[50:].mean(), step, atol=1e-5)
+        assert tags["ESD"] == "false"
+        assert "ESD_AZIMUTH_SHIFT" not in tags
+
+    def test_too_few_blocks_leave_the_phase_as_it_is(
+        self, fm: FileManager, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        a, b = self._pair(fm, height=200)
+
+        [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+        with fm.open(result) as ds:
+            row = ds.read(1)[100]
+            tags = ds.tags()
+        np.testing.assert_allclose(row[:50], _BASE_PHASE + 2 * np.pi * 2400.0 * _SHIFT, atol=1e-5)
+        assert tags["ESD_AZIMUTH_SHIFT"] == "N/A"
+        assert tags["ESD_BLOCKS_ACCEPTED"] == "1"
+        assert tags["ESD_SEAM_STEP_MEDIAN"] == tags["ESD_SEAM_STEP_MAX"] == "N/A"
+        assert "without the azimuth correction" in caplog.text
+
+    def test_another_esd_setting_is_refused(self, fm: FileManager) -> None:
+        a, b = self._pair(fm)
+        stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+        with pytest.raises(ProductSettingsMismatchError, match="ESD"):
+            stitch_interferograms([a, b], fm, burst_edge_trim=False, esd=False)
+
+    def test_a_burst_without_its_doppler_centroid_stops_before_any_write(
+        self, fm: FileManager
+    ) -> None:
+        a, b = self._pair(fm)
+        # A second pair, stitched first, whose bursts lack the model.
+        c = _product(1, primary="2026-07-22", secondary="2026-08-03")
+        _write(fm, c, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+        d = _product(2, primary="2026-07-22", secondary="2026-08-03")
+        _write(
+            fm,
+            d,
+            west=400_400.0,
+            width=60,
+            phase=0.0,
+            coherence=0.5,
+            tags={"DOPPLER_CENTROID": "N/A"},
+        )
+
+        with pytest.raises(ValueError, match="records no Doppler centroid"):
+            stitch_interferograms([a, b, c, d], fm, burst_edge_trim=False)
+
+        assert not list(fm.comp_dir.rglob("*.tif"))
+
+
+def test_a_large_extent_is_written_as_bigtiff(
+    fm: FileManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole orbit exceeds 4 GB uncompressed, which a classic TIFF cannot hold."""
+    # Previously failed with "error occurred while writing a dirty block" past 4 GB.
+    a = _product(1)
+    _write(fm, a, west=400_000.0, width=60, phase=0.0, coherence=0.5)
+    opened: list[dict[str, Any]] = []
+    real_open = stitch.rasterio_open
+
+    def recording_open(*args: Any, **kwargs: Any) -> Any:
+        """Record the profile of each raster opened for writing."""
+        if args[1:2] == ("w",):
+            opened.append(kwargs)
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(stitch, "rasterio_open", recording_open)
+
+    stitch_interferograms([a], fm, burst_edge_trim=False)
+
+    assert [kwargs.get("BIGTIFF") for kwargs in opened] == ["IF_SAFER"]
+    assert stitch._DEFAULT_PROFILE["BIGTIFF"] == "IF_SAFER"

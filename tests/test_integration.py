@@ -42,6 +42,7 @@ from s1bursts.burst import BurstPairCollection
 from s1bursts.config import get_settings
 from s1bursts.dem import _get_transformer
 from s1bursts.errors import ConfigurationError
+from s1bursts.esd import MIN_BLOCKS, DopplerCentroid
 from s1bursts.product import Layer, RTCLRWComposite
 from s1bursts.snap_client import (
     EXTERNAL_DEM_FIXED_IN,
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from s1bursts.burst import Burst, BurstCollection
+    from s1bursts.product import InterferogramProduct
     from tests.dem_probe import DEMProbe
 
 pytestmark = pytest.mark.integration
@@ -628,7 +630,8 @@ class TestSnapProcessing:
         with rasterio_open(file_manager.get_product_path(first)) as src:
             np.testing.assert_array_equal(src.read(3), reference)
 
-        (stitched,) = stitch_interferograms(products, file_manager, overwrite=True)
+        # Without ESD first, so that every pixel is its burst's own phase.
+        (stitched,) = stitch_interferograms(products, file_manager, overwrite=True, esd=False)
 
         path = file_manager.get_product_path(stitched)
         with rasterio_open(path) as src:
@@ -663,6 +666,40 @@ class TestSnapProcessing:
             )
             taken |= own
         assert taken[valid].all()
+
+        _check_esd(products, file_manager, phase, taken)
+
+
+def _check_esd(
+    products: list[InterferogramProduct],
+    file_manager: FileManager,
+    phase: np.ndarray,
+    taken: np.ndarray,
+) -> None:
+    """Stitch again with ESD: each burst's phase turns by 2 pi f_DC dt, f_DC from its tag."""
+    models = []
+    for product in products:
+        with rasterio_open(file_manager.get_product_path(product)) as src:
+            model = DopplerCentroid.from_tag(src.tags()["DOPPLER_CENTROID"])
+            rows, cols = np.mgrid[0 : src.height : 50, 0 : src.width : 50]
+            x, y = src.xy(rows.ravel(), cols.ravel())
+        # The TOPS sweep runs through kilohertz along a burst.
+        assert 3000 < np.ptp(model(np.asarray(x), np.asarray(y))) < 20000
+        models.append(model)
+    (stitched,) = stitch_interferograms(products, file_manager, overwrite=True)
+    with rasterio_open(file_manager.get_product_path(stitched)) as src:
+        tags = src.tags()
+        corrected = src.read(1)
+        rows, cols = np.nonzero(taken)
+        x, y = src.xy(rows, cols)
+    assert tags["ESD"] == "true"
+    assert int(tags["ESD_BLOCKS_ACCEPTED"]) >= MIN_BLOCKS
+    shift = float(tags["ESD_AZIMUTH_SHIFT"].removesuffix(" us")) * 1e-6
+    turn = phase[rows, cols] - corrected[rows, cols]
+    expected = 2 * np.pi * shift * np.array([m(np.asarray(x), np.asarray(y)) for m in models])
+    # Which burst supplied a pixel is not recorded, so each must match one of them.
+    misfit = np.abs(np.angle(np.exp(1j * (turn - expected))))
+    assert misfit.min(axis=0).max() < 1e-3
 
 
 # The MGRS cell over the Aletsch glacier below Konkordiaplatz, inside the

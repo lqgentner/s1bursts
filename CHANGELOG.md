@@ -22,7 +22,14 @@ validated against an independent processor.
   orbit, polarization and pair into a `StitchedInterferogram`: one raster on
   the bursts' own grid with the wrapped `phase` in radians and the `coherence`,
   cut at the midline of each burst overlap. `FileManager.find()` finds it, and
-  a rerun skips it unless the bursts or the edge trim changed.
+  a rerun skips it unless the bursts, the edge trim or the ESD setting changed.
+- `stitch_interferograms(esd=True)`, the default, removes the phase step at
+  the burst seams with Enhanced Spectral Diversity: it estimates the azimuth
+  misregistration of the pair from the phase of the burst overlaps and corrects
+  every burst before joining them. The stitched raster records the shift and
+  its support in `ESD_*` tags. For this, every per-burst interferogram records
+  the Doppler centroid of its primary burst in a `DOPPLER_CENTROID` tag,
+  described by `s1bursts.esd.DopplerCentroid`.
 - `CoherenceConfig(multilook=...)` averages the coherence over looks after
   estimation, as `InterferogramConfig(multilook=...)` does for an
   interferogram. The default, `None`, leaves coherence products unchanged.
@@ -41,6 +48,13 @@ validated against an independent processor.
   coherence composers.
 - The warning `SNAPConfig` logs for an undetermined SNAP version no longer
   names a product type.
+
+### Fixed
+
+- Parallel SNAP workers could leave the `rasterio` logger at `ERROR` for the
+  rest of the process, hiding its warnings. Each worker raises the level while
+  it reads SNAP's output, and two overlapping workers could restore it in the
+  wrong order.
 
 ## [0.9.1] - 2026-12-15
 

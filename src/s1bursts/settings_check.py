@@ -256,16 +256,18 @@ def _check_stitched(
     bursts: Sequence[InterferogramProduct],
     *,
     burst_edge_trim: bool,
+    esd: bool,
 ) -> None:
-    """Check an existing stitched interferogram against the bursts and trim requested.
+    """Check an existing stitched interferogram against the bursts, trim and ESD requested.
 
     Its name states the orbit and pair but not its extent, so the bursts it
     joins are compared like a setting. As for a composite, nothing inherited
     is compared and no input is read: the width ``burst_edge_trim`` asks for
     is derived from the setting tags the file inherited. Raises
-    ``ProductSettingsMismatchError`` if it records other bursts or another
-    trim, or neither, ``ValueError`` if the width cannot be derived, and the
-    read error if the file cannot be read.
+    ``ProductSettingsMismatchError`` if it records other bursts, another
+    trim or another ESD setting, or does not record one of them,
+    ``ValueError`` if the width cannot be derived, and the read error if the
+    file cannot be read.
     """
     header = _read_header(path)
     trim_px = 0
@@ -281,6 +283,6 @@ def _check_stitched(
                 "burst_edge_trim=False"
             )
             raise ValueError(msg) from err
-    differences = _tag_differences(header.tags, _stitch_settings(bursts, trim_px))
+    differences = _tag_differences(header.tags, _stitch_settings(bursts, trim_px, esd=esd))
     if differences:
         raise _mismatch(path, differences)

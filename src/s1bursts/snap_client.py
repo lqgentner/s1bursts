@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import logging
 import math
@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 from typing import TYPE_CHECKING, Any, Final, Literal, overload
 import zipfile
 
@@ -23,6 +24,7 @@ from freezebase.raster import (
     get_epsg_string,
     rewrite_tiff,
 )
+from pyproj import CRS
 import rasterio
 from rasterio.errors import RasterioError
 
@@ -36,6 +38,7 @@ from s1bursts.errors import (
     SnapProcessingError,
     _is_environment_wide,
 )
+from s1bursts.esd import DopplerCentroid, doppler_centroid
 from s1bursts.product import (
     CoherenceProduct,
     CRSInput,
@@ -54,7 +57,7 @@ from s1bursts.snap_graph import (
 from s1bursts.summary import ErrorResult, OkResult, OperationResult
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Generator, Iterator, Mapping
 
     from upath import UPath
 
@@ -376,6 +379,50 @@ def _output_tail(stdout: str | None, stderr: str | None) -> str | None:
 
 # Failures of one item: its GPT run, or staging its input or writing its product.
 _ITEM_ERRORS = (BurstError, OSError, RasterioError, RasterWriteError)
+
+
+@dataclass
+class _QuietReaders:
+    """How many workers are reading a staging file, and the level to restore after them."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    count: int = 0
+    previous_level: int = logging.NOTSET
+
+
+_quiet_readers = _QuietReaders()
+
+
+@contextmanager
+def _quiet_staging_reads() -> Iterator[None]:
+    """Silence the warning GDAL logs on every read of a SNAP GeoTIFF.
+
+    SNAP's GeoTIFF writer leaves a Photometric/ExtraSamples tag mismatch on
+    multi-band products. GDAL recovers but logs a CPLE_AppDefined warning, and
+    the product written from the staging file has the tags fixed.
+    """
+    rasterio_logger = logging.getLogger("rasterio")
+    state = _quiet_readers
+    # Workers overlap, so only the first to enter saves the level and the last restores it.
+    with state.lock:
+        if state.count == 0:
+            state.previous_level = rasterio_logger.level
+            rasterio_logger.setLevel(logging.ERROR)
+        state.count += 1
+    try:
+        yield
+    finally:
+        with state.lock:
+            state.count -= 1
+            if state.count == 0:
+                rasterio_logger.setLevel(state.previous_level)
+
+
+def _staging_doppler(staging_file: Path, primary: Path) -> DopplerCentroid:
+    """Fit the primary burst's Doppler centroid over the grid SNAP wrote."""
+    with _quiet_staging_reads(), rasterio.open(staging_file) as ds:
+        crs, bounds = CRS.from_wkt(ds.crs.to_wkt()), tuple(ds.bounds)
+    return doppler_centroid(primary, crs, bounds)
 
 
 def _item_failure(source: object, error: Exception) -> ErrorResult:
@@ -751,22 +798,28 @@ class SNAPClient:
         *,
         metadata: RasterMetadata,
         normalize_nodata: bool = False,
+        doppler_from: Path | None = None,
     ) -> None:
         """Rewrite the staging GeoTIFF compressed to its final location.
 
         SNAP's GeoTIFF writer does not embed a NODATA tag, so the profile's
         ``nodata`` is stamped onto the local staging file first;
-        ``rewrite_tiff`` then carries it into the product.
+        ``rewrite_tiff`` then carries it into the product. With
+        ``doppler_from``, the Doppler centroid of that SLC is fitted over the
+        staging file's grid and recorded in ``DOPPLER_CENTROID``.
         """
+        if doppler_from is not None:
+            try:
+                doppler = _staging_doppler(staging_file, doppler_from)
+            except ValueError as err:
+                msg = f"cannot fit the Doppler centroid of '{doppler_from.name}': {err}"
+                raise SnapProcessingError(msg) from err
+            metadata = replace(
+                metadata, tags={**metadata.tags, "DOPPLER_CENTROID": doppler.to_tag()}
+            )
         profile = self.config.rasterio_profile or {}
         nodata = profile.get("nodata")
-        # SNAP's GeoTIFF writer leaves a Photometric/ExtraSamples tag mismatch on
-        # multi-band products. GDAL recovers on read but logs a CPLE_AppDefined warning.
-        # Suppress that warning. The tags are fixed after `rewrite_tiff`.
-        _rasterio_logger = logging.getLogger("rasterio")
-        _prev_level = _rasterio_logger.level
-        _rasterio_logger.setLevel(logging.ERROR)
-        try:
+        with _quiet_staging_reads():
             if nodata is not None:
                 with rasterio.open(staging_file, "r+") as ds:
                     ds.nodata = float(nodata)
@@ -784,8 +837,6 @@ class SNAPClient:
                 units=metadata.units,
                 move=True,
             )
-        finally:
-            _rasterio_logger.setLevel(_prev_level)
 
     @overload
     def create_backscatter(
@@ -969,6 +1020,11 @@ class SNAPClient:
                             snap_version=self.config.resolved_snap_version,
                         ),
                         normalize_nodata=config.replace_zeros_with_nan,
+                        doppler_from=(
+                            source_files["primary"]
+                            if isinstance(product, InterferogramProduct)
+                            else None
+                        ),
                     )
                 except _ITEM_ERRORS as e:
                     return _item_failure(source, e)
@@ -1054,6 +1110,11 @@ class SNAPClient:
         overwrite: bool = False,
     ) -> OperationResult[InterferogramProduct]:
         """Compute the interferogram from a burst pair.
+
+        The product records the Doppler centroid of the primary burst over its
+        grid, fitted from the SLC's annotation, in its ``DOPPLER_CENTROID``
+        tag, which ``stitch_interferograms`` needs for ESD. An annotation
+        without what the fit needs fails the item.
 
         Parameters
         ----------

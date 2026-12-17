@@ -170,6 +170,8 @@ reference:
       contents:
         - stitch.stitch_interferograms
         - product.StitchedInterferogram
+        - esd.DopplerCentroid
+        - esd.doppler_centroid
 
     - title: Results and errors
       desc: >-

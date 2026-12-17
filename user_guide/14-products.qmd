@@ -25,7 +25,11 @@ descriptions:
 The phase of an interferogram is `arctan2(ifg_imag, ifg_real)`. Average or
 resample the two parts, not the phase, which wraps at ±π. A stitched
 interferogram joins the bursts of one orbit and pair and has the bands `phase`,
-wrapped and in radians, and `coherence`.
+wrapped and in radians, and `coherence`. Its `ESD_AZIMUTH_SHIFT` tag records the
+azimuth misregistration removed from its bursts, and `ESD_SEAM_STEP_MEDIAN` and
+`ESD_SEAM_STEP_MAX` the phase steps left at the burst seams. They read `N/A`
+when too few overlap blocks support a shift, and the bursts are then left
+uncorrected.
 
 Backscatter is stored as linear power, not decibels, in products and
 composites alike. Convert with

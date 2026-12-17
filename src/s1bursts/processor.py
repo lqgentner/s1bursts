@@ -290,6 +290,10 @@ class BurstProcessor:
     ) -> OperationSummary[InterferogramProduct]:
         """Create interferogram products from burst pairs.
 
+        Each product records the Doppler centroid of its primary burst in its
+        ``DOPPLER_CENTROID`` tag, which ``stitch_interferograms`` needs for
+        ESD.
+
         Parameters
         ----------
         pairs

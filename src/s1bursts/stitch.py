@@ -5,6 +5,11 @@ along its data edge that the coherence window or multilooking has darkened,
 and each remaining pixel comes from the burst it lies deepest in, so the seam
 lies on the midline of every overlap. Seams are never averaged, which would
 mix the phase of two bursts.
+
+By default the azimuth misregistration the bursts' geometric coregistration
+leaves is estimated from their overlaps and removed from every burst before
+the bursts are joined (Enhanced Spectral Diversity, see ``s1bursts.esd``), so
+the phase does not step at the seams.
 """
 
 from __future__ import annotations
@@ -12,10 +17,11 @@ from __future__ import annotations
 from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import dataclass
+from itertools import combinations
 import logging
 from pathlib import Path
 import tempfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 import zipfile
 
 from freezebase.raster import rasterio_open, rewrite_tiff
@@ -26,8 +32,18 @@ from rasterio.windows import Window
 from s1bursts import _mosaic
 from s1bursts.baseline import perpendicular_baseline
 from s1bursts.burst import Burst
+from s1bursts.esd import (
+    BLOCK_SIZE_M,
+    MIN_BLOCK_PIXELS,
+    MIN_BLOCKS,
+    MIN_COHERENCE,
+    MIN_DOPPLER_DIFFERENCE_HZ,
+    DopplerCentroid,
+    _EsdBlock,
+    _estimate_shift,
+)
 from s1bursts.product import InterferogramProduct, StitchedInterferogram
-from s1bursts.product_tags import stitched_interferogram_metadata
+from s1bursts.product_tags import UNKNOWN, stitched_interferogram_metadata
 from s1bursts.resolution_weighter import _agreed_tags, _check_product_type
 from s1bursts.settings_check import _check_stitched
 
@@ -55,6 +71,10 @@ _DEFAULT_PROFILE: dict[str, object] = {
     "blocksize": 512,
     # A wrapped angle cannot be averaged, and GDAL would default to cubic.
     "overview_resampling": "nearest",
+    # An orbit's stitched extent can exceed 4 GB uncompressed. GDAL's default,
+    # IF_NEEDED, cannot predict a compressed size and writes a classic TIFF,
+    # which fails at 4 GB.
+    "BIGTIFF": "IF_SAFER",
 }
 
 
@@ -63,6 +83,7 @@ def stitch_interferograms(
     manager: FileManager,
     *,
     burst_edge_trim: bool = True,
+    esd: bool = True,
     overwrite: bool = False,
     profile: Mapping[str, object] | None = None,
 ) -> list[StitchedInterferogram]:
@@ -74,6 +95,12 @@ def stitch_interferograms(
     coherence. Its name states the orbit and pair but not the bursts, so one
     directory holds one extent per orbit and pair.
 
+    With ``esd``, the azimuth misregistration of the pair is estimated from
+    the phase of the burst overlaps and removed from every burst before they
+    are joined. A raster whose overlaps hold fewer than three coherent,
+    phase-consistent 2.5 km blocks is stitched without the correction, and
+    its ``ESD_AZIMUTH_SHIFT`` tag reads ``N/A``.
+
     Parameters
     ----------
     products
@@ -84,9 +111,14 @@ def stitch_interferograms(
     burst_edge_trim
         Drop the pixels along each burst's data edge that the coherence window
         or multilooking has darkened. ``False`` keeps every pixel.
+    esd
+        Estimate and remove the azimuth misregistration (Enhanced Spectral
+        Diversity). Needs the ``DOPPLER_CENTROID`` tag every per-burst
+        interferogram records.
     overwrite
         Stitch again what already exists. By default an existing raster is
-        kept if it was stitched from the same bursts with the same trim.
+        kept if it was stitched from the same bursts with the same trim and
+        ESD setting.
     profile
         Overrides of the output profile, a zstd-compressed float32 COG.
 
@@ -108,11 +140,13 @@ def stitch_interferograms(
         in the processing settings, DEM or SNAP version they record.
     ProductSettingsMismatchError
         If ``overwrite`` is false and an existing raster was stitched from
-        other bursts or with another trim, or records neither. Nothing is
-        written then.
+        other bursts, with another trim or ESD setting, or does not record
+        one of them. Nothing is written then.
     ValueError
         If ``overwrite`` is false and the trim of an existing raster cannot be
-        derived from the settings it records.
+        derived from the settings it records, or if ``esd`` is true and a
+        per-burst product to stitch records no Doppler centroid. Nothing is
+        written then.
     OSError
         If a per-burst product is missing or cannot be read.
     """
@@ -133,10 +167,15 @@ def stitch_interferograms(
     for stitched in ordered:
         path = manager.get_product_path(stitched)
         if not overwrite and path.exists():
-            _check_stitched(path, list(groups[stitched]), burst_edge_trim=burst_edge_trim)
+            _check_stitched(path, list(groups[stitched]), burst_edge_trim=burst_edge_trim, esd=esd)
             logger.debug("stitched interferogram already exists: '%s'", path.name)
         else:
             pending.append(stitched)
+    # Read before the first write, so that a product without one stops nothing half-done.
+    models = {
+        stitched: _doppler_centroids(groups[stitched], manager) if esd else None
+        for stitched in pending
+    }
     out_profile = {**_DEFAULT_PROFILE, **(profile or {})}
     for stitched in pending:
         _stitch_one(
@@ -144,9 +183,29 @@ def stitch_interferograms(
             list(groups[stitched]),
             manager,
             burst_edge_trim=burst_edge_trim,
+            models=models[stitched],
             profile=out_profile,
         )
     return ordered
+
+
+def _doppler_centroids(
+    members: Iterable[InterferogramProduct], manager: FileManager
+) -> list[DopplerCentroid]:
+    """Read the Doppler centroid model each per-burst interferogram records."""
+    models = []
+    for product in members:
+        path = manager.get_product_path(product)
+        with rasterio_open(path) as src:
+            text = src.tags().get("DOPPLER_CENTROID")
+        if text is None or text == UNKNOWN:
+            msg = (
+                f"'{path.name}' records no Doppler centroid, which ESD needs; make it "
+                "again with create_interferograms(..., overwrite=True), or pass esd=False"
+            )
+            raise ValueError(msg)
+        models.append(DopplerCentroid.from_tag(text))
+    return models
 
 
 def _stitch_one(
@@ -155,6 +214,7 @@ def _stitch_one(
     manager: FileManager,
     *,
     burst_edge_trim: bool,
+    models: Sequence[DopplerCentroid] | None,
     profile: Mapping[str, object],
 ) -> None:
     paths = [manager.get_product_path(p) for p in members]
@@ -165,13 +225,7 @@ def _stitch_one(
     trim_px = (
         _mosaic.auto_edge_trim_px(tags, coherence=True, grid_spacing=res) if burst_edge_trim else 0
     )
-    metadata = stitched_interferogram_metadata(
-        stitched,
-        bursts=members,
-        burst_edge_trim_px=trim_px,
-        source_tags=tags,
-        perpendicular_baseline_m=_perpendicular_baseline(members, manager),
-    )
+    baseline = _perpendicular_baseline(members, manager)
     dst = manager.get_product_path(stitched)
     dst.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="s1bursts-stitch-") as tmp, ExitStack() as stack:
@@ -194,15 +248,44 @@ def _stitch_one(
             "blockxsize": 512,
             "blockysize": 512,
             "compress": "zstd",
+            "BIGTIFF": "IF_SAFER",
         }
         # The depth is exact, since every burst is read whole, so the cap is never reached.
         cap = max(height, width) + 1
+        grid = _Grid(west, north, res)
+        estimate = None
+        correction = None
+        if models is not None:
+            # The darkened edge would bias the overlaps whether or not the output keeps it.
+            esd_trim = _mosaic.auto_edge_trim_px(tags, coherence=True, grid_spacing=res)
+            blocks = _esd_blocks(sources, footprints, models, grid, esd_trim, cap)
+            estimate = _estimate_shift(blocks)
+            if estimate.shift is not None:
+                correction = _Correction(models, estimate.shift, grid)
+            # A single burst has no seam to correct.
+            elif len(members) > 1:
+                logger.warning(
+                    "%s: %d of %d overlap blocks pass the ESD gate, fewer than %d; "
+                    "stitched without the azimuth correction.",
+                    dst.name,
+                    estimate.accepted,
+                    estimate.blocks,
+                    MIN_BLOCKS,
+                )
+        metadata = stitched_interferogram_metadata(
+            stitched,
+            bursts=members,
+            burst_edge_trim_px=trim_px,
+            source_tags=tags,
+            perpendicular_baseline_m=baseline,
+            esd=estimate,
+        )
         with rasterio_open(staging, "w", **gtiff) as dst_ds:
             for row in range(0, height, _BLOCK):
                 for col in range(0, width, _BLOCK):
                     block = Window(col, row, min(_BLOCK, width - col), min(_BLOCK, height - row))
                     phase, coherence = _stitch_block(
-                        stitched, members, sources, footprints, block, trim_px, cap
+                        stitched, members, sources, footprints, block, trim_px, cap, correction
                     )
                     dst_ds.write(phase, 1, window=block)
                     dst_ds.write(coherence, 2, window=block)
@@ -250,8 +333,9 @@ def _stitch_block(
     block: Window,
     trim_px: int,
     cap: int,
+    correction: _Correction | None = None,
 ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
-    """Mosaic one block: its wrapped phase and coherence."""
+    """Mosaic one block: its wrapped phase and coherence, each burst ESD-corrected if asked."""
     shape = (int(block.height), int(block.width))
     # The midline index comes from the coherence band, whose footprint the
     # complex pair shares; the same index then selects every band.
@@ -281,17 +365,130 @@ def _stitch_block(
     label = f"orbit {stitched.rel_orbit_number} {stitched.date_primary:%Y-%m-%d}"
     mosaic = _mosaic.mosaic_at_midline(trimmed, key, label)
 
-    real = np.full(shape, np.nan, dtype=np.float32)
-    imag = np.full(shape, np.nan, dtype=np.float32)
+    phase = np.full(shape, np.nan, dtype=np.float32)
     for position, (i, in_block, in_source) in enumerate(present):
         chosen = mosaic.index[in_block.toslices()] == position
         if not chosen.any():
             continue
-        for band, out in ((_REAL, real), (_IMAG, imag)):
-            out[in_block.toslices()][chosen] = sources[i].read(band, window=in_source)[chosen]
-    phase = np.arctan2(imag, real).astype(np.float32)
+        real = sources[i].read(_REAL, window=in_source)[chosen]
+        imag = sources[i].read(_IMAG, window=in_source)[chosen]
+        angle = np.arctan2(imag, real).astype(np.float64)
+        if correction is not None:
+            rows, cols = np.nonzero(chosen)
+            x, y = correction.grid.centres(
+                block.row_off + in_block.row_off + rows, block.col_off + in_block.col_off + cols
+            )
+            angle -= 2 * np.pi * correction.models[i](x, y) * correction.shift
+            angle = np.angle(np.exp(1j * angle))
+        phase[in_block.toslices()][chosen] = angle
     phase[mosaic.index < 0] = np.nan
     return phase, mosaic.data
+
+
+@dataclass(frozen=True)
+class _Grid:
+    """Origin and pixel size of the stitched grid."""
+
+    west: float
+    north: float
+    res: float
+
+    def centres(
+        self, rows: NDArray[np.integer[Any]], cols: NDArray[np.integer[Any]]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Map coordinates of the centres of stitched pixels."""
+        x = self.west + self.res * (cols.astype(np.float64) + 0.5)
+        y = self.north - self.res * (rows.astype(np.float64) + 0.5)
+        return x, y
+
+
+@dataclass(frozen=True)
+class _Correction:
+    """The azimuth shift ESD removes, and the Doppler centroids that turn it into phase."""
+
+    models: Sequence[DopplerCentroid]
+    shift: float
+    grid: _Grid
+
+
+def _esd_blocks(
+    sources: Sequence[DatasetReader],
+    footprints: Sequence[_Footprint],
+    models: Sequence[DopplerCentroid],
+    grid: _Grid,
+    trim_px: int,
+    cap: int,
+) -> list[_EsdBlock]:
+    """Cut every overlap of two bursts into square blocks of the stitched grid."""
+    side = max(1, round(BLOCK_SIZE_M / grid.res))
+    blocks = []
+    for i, j in combinations(range(len(sources)), 2):
+        overlap = _intersection(footprints[i].window, footprints[j].window)
+        if overlap is None:
+            continue
+        # The first window of the pair, in stitched pixels.
+        area = footprints[i].window
+        row0 = int(area.row_off + overlap[0].row_off)
+        col0 = int(area.col_off + overlap[0].col_off)
+        row1, col1 = row0 + int(overlap[0].height), col0 + int(overlap[0].width)
+        for row in range(row0 - row0 % side, row1, side):
+            for col in range(col0 - col0 % side, col1, side):
+                top, left = max(row, row0), max(col, col0)
+                tile = Window(left, top, min(col + side, col1) - left, min(row + side, row1) - top)
+                block = _esd_block(sources, footprints, models, grid, (i, j), tile, trim_px, cap)
+                if block is not None:
+                    blocks.append(block)
+    return blocks
+
+
+def _esd_block(
+    sources: Sequence[DatasetReader],
+    footprints: Sequence[_Footprint],
+    models: Sequence[DopplerCentroid],
+    grid: _Grid,
+    seam: tuple[int, int],
+    tile: Window,
+    trim_px: int,
+    cap: int,
+) -> _EsdBlock | None:
+    """Sum one block of an overlap, None if it has too few coherent pixels or too little lever."""
+    windows = []
+    for k in seam:
+        overlap = _intersection(tile, footprints[k].window)
+        if overlap is None:
+            return None
+        windows.append(overlap[1])
+    coherence = [sources[k].read(_COHERENCE, window=w) for k, w in zip(seam, windows, strict=True)]
+    usable = np.ones(coherence[0].shape, dtype=bool)
+    for k, w, values in zip(seam, windows, coherence, strict=True):
+        with np.errstate(invalid="ignore"):
+            usable &= values > MIN_COHERENCE
+        usable &= footprints[k].extents.depth(*w.toslices(), cap) > trim_px
+    if usable.sum() < MIN_BLOCK_PIXELS:
+        return None
+    rows, cols = np.nonzero(usable)
+    x, y = grid.centres(tile.row_off + rows, tile.col_off + cols)
+    first, second = (models[k](x, y) for k in seam)
+    difference = float(np.mean(first - second))
+    if abs(difference) < MIN_DOPPLER_DIFFERENCE_HZ:
+        return None
+    pair = [
+        sources[k].read(_REAL, window=w)[usable].astype(np.float64)
+        + 1j * sources[k].read(_IMAG, window=w)[usable].astype(np.float64)
+        for k, w in zip(seam, windows, strict=True)
+    ]
+    product = pair[0] * np.conj(pair[1])
+    finite = np.isfinite(product)
+    if finite.sum() < MIN_BLOCK_PIXELS:
+        return None
+    weakest = np.minimum(coherence[0][usable], coherence[1][usable]).astype(np.float64)
+    return _EsdBlock(
+        seam=seam,
+        phase_sum=complex(product[finite].sum()),
+        magnitude_sum=float(np.abs(product[finite]).sum()),
+        doppler_difference=difference,
+        weight=float((weakest[finite] ** 2).sum()) * difference**2,
+    )
 
 
 def _intersection(block: Window, footprint: Window) -> tuple[Window, Window] | None:

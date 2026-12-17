@@ -109,6 +109,11 @@ interferograms = processor.create_interferograms(pairs, crs="auto")
 stitched = stitch_interferograms(interferograms.products, fm)
 ```
 
+Orbits and the DEM leave the two acquisitions of a pair slightly misaligned
+along the track, which steps the phase where two bursts overlap. Stitching
+measures that misalignment in the overlaps and removes it from every burst
+(Enhanced Spectral Diversity); `esd=False` turns this off.
+
 The [interferogram tutorial](etna-interferogram.qmd) shows both steps.
 Interferograms are experimental, and the phase is wrapped. Its fringes match
 ASF's

@@ -33,6 +33,7 @@ from s1bursts.errors import (
     ProductSettingsMismatchError,
     SnapProcessingError,
 )
+from s1bursts.esd import DopplerCentroid
 from s1bursts.filemanager import FileManager
 from s1bursts.product import CoherenceProduct, GTCProduct, InterferogramProduct, RTCProduct
 from s1bursts.product_tags import RasterMetadata
@@ -42,6 +43,7 @@ from s1bursts.snap_client import (
     _decode,
     _describe_exit,
     _extract_gpt_error,
+    _quiet_staging_reads,
     _resolve_gpt_path,
     external_dem_needs_half_pixel_shift,
     snap_dem_module_version,
@@ -56,6 +58,7 @@ from s1bursts.snap_graph import (
     RTCConfig,
 )
 from s1bursts.summary import ErrorResult, OkResult
+from tests.esd_annotation import annotation, expected_doppler, write_slc
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -765,6 +768,45 @@ class TestFinalizeProduct:
             assert ds.tags(1) == {"LAYER_NAME": "gamma0"}
             assert ds.units == ("linear power",)
             assert np.array_equal(ds.read(1), data, equal_nan=True)
+
+    def test_records_the_doppler_centroid_of_the_primary(
+        self, client: SNAPClient, tmp_path: Path
+    ) -> None:
+        """Fitted over the grid SNAP wrote, so stitching can apply ESD without the SLC."""
+        staging = tmp_path / "staging.tif"
+        product = tmp_path / "final.tif"
+        self._write_staging(staging, np.ones((1, 200, 400), dtype=np.float32))
+        primary = write_slc(tmp_path / "primary.zip")
+
+        client._finalize_product(
+            staging,
+            product,
+            metadata=RasterMetadata(
+                tags={"DOPPLER_CENTROID": "N/A"}, band_names=["coherence"], units=[""]
+            ),
+            doppler_from=primary,
+        )
+
+        with rasterio.open(product) as ds:
+            model = DopplerCentroid.from_tag(ds.tags()["DOPPLER_CENTROID"])
+        # Inside the 4 x 2 km staging grid.
+        x, y = np.array([400_500.0, 403_500.0]), np.array([5_198_500.0, 5_199_500.0])
+        np.testing.assert_allclose(model(x, y), expected_doppler(x, y), atol=1.0)
+
+    def test_an_annotation_without_the_doppler_fails_the_item(
+        self, client: SNAPClient, tmp_path: Path
+    ) -> None:
+        staging = tmp_path / "staging.tif"
+        self._write_staging(staging, np.ones((1, 2, 2), dtype=np.float32))
+        primary = write_slc(tmp_path / "primary.zip", annotation(bursts=2))
+
+        with pytest.raises(SnapProcessingError, match="cannot fit the Doppler centroid"):
+            client._finalize_product(
+                staging,
+                tmp_path / "final.tif",
+                metadata=RasterMetadata(tags={}, band_names=["coherence"], units=[""]),
+                doppler_from=primary,
+            )
 
     def test_band_count_mismatch_raises_before_writing(
         self,
@@ -1955,3 +1997,18 @@ class TestTimeout:
 
         with pytest.raises(ConfigurationError, match="SNAP_TIMEOUT"):
             SNAPConfig(bin=snap_bin)
+
+
+def test_overlapping_staging_reads_restore_the_rasterio_level() -> None:
+    """Workers leave a quiet section in any order, and the level ends where it began."""
+    rasterio_logger = logging.getLogger("rasterio")
+    before = rasterio_logger.level
+    first, second = _quiet_staging_reads(), _quiet_staging_reads()
+
+    first.__enter__()
+    second.__enter__()
+    first.__exit__(None, None, None)
+    assert rasterio_logger.level == logging.ERROR
+    second.__exit__(None, None, None)
+
+    assert rasterio_logger.level == before
