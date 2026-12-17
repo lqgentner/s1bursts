@@ -147,9 +147,8 @@ into one composite.
 SNAP versions give slightly different results for the same burst, so a time
 series that switches version contains an artificial step. Between SNAP 13 and
 14, backscatter differs by a median of about 0.05 dB and coherence by about
-0.004 on average. SNAP 14.0.0 to 14.0.2 also process every graph with the orbit
-annotated in the SLC instead of the precise orbit, which offsets the phase of an
-interferogram by a nearly constant amount.
+0.004 on average. SNAP 14.0.0 to 14.0.2 also compute interferogram phase from
+the less precise orbit annotated in the SLC, so their phase is wrong.
 :::
 
 SNAP 14 also adds two coherence options, exposed as

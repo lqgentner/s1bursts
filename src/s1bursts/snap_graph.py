@@ -117,10 +117,11 @@ def _emit_xml(graph: Element, *, pretty: bool = True) -> str:
 # 856274776), and GPF initializes every node of a graph before executing any,
 # so Back-Geocoding, Interferogram and Terrain-Correction read the annotated
 # orbit. Their orbit metadata names the orbit file `-`. A standalone
-# Apply-Orbit-File run is unaffected. Fixed upstream on master (6751fc23b), not
-# on 14.x; left to upstream. On the validation pairs it moves the interferogram
-# phase by 1.78 rad (Aletsch) and 0.09 rad (Mojave), and on another Aletsch
-# burst by 0.10 rad per km along azimuth. With the orbit applied in a separate
+# Apply-Orbit-File run is unaffected. Fixed upstream (6751fc23b) and merged into
+# 14.x for 14.0.3, unreleased as of December 2026; left to upstream. The phase
+# error ramps along azimuth within a burst (0.10 rad per km on an Aletsch burst),
+# a sawtooth across bursts; on the validation pairs it averages 1.78 rad
+# (Aletsch) and 0.09 rad (Mojave). With the orbit applied in a separate
 # run, SNAP 14 matches SNAP 13 within 0.001 rad.
 def _apply_orbit_file(graph: Element, node_id: str, source: str) -> str:
     node = _new_node(graph, node_id, "Apply-Orbit-File", [source])
