@@ -105,9 +105,10 @@ def stitch_interferograms(
 
     With ``esd``, the azimuth misregistration of the pair is estimated from
     the phase of the burst overlaps and removed from every burst before they
-    are joined. A raster whose overlaps hold fewer than three coherent,
-    phase-consistent 2.5 km blocks is stitched without the correction, and
-    its ``ESD_AZIMUTH_SHIFT`` tag reads ``N/A``.
+    are joined, with Enhanced Spectral Diversity ([1], [2]). A raster whose
+    overlaps hold fewer than three coherent, phase-consistent 2.5 km blocks
+    is stitched without the correction, and its ``ESD_AZIMUTH_SHIFT`` tag
+    reads ``N/A``.
 
     Parameters
     ----------
@@ -157,6 +158,18 @@ def stitch_interferograms(
         written then.
     OSError
         If a per-burst product is missing or cannot be read.
+
+    References
+    ----------
+    .. [1] Prats-Iraola, P., Scheiber, R., Marotti, L., Wollstadt, S., &
+       Reigber, A. (2012). TOPS Interferometry With TerraSAR-X. IEEE
+       Transactions on Geoscience and Remote Sensing, 50(8), 3179-3188.
+       https://doi.org/10.1109/TGRS.2011.2178247
+    .. [2] Yague-Martinez, N., Prats-Iraola, P., Rodriguez Gonzalez, F.,
+       Brcic, R., Shau, R., Geudtner, D., Eineder, M., & Bamler, R. (2016).
+       Interferometric Processing of Sentinel-1 TOPS Data. IEEE Transactions
+       on Geoscience and Remote Sensing, 54(4), 2220-2234.
+       https://doi.org/10.1109/TGRS.2015.2497902
     """
     products = list(products)
     _check_product_type(products, InterferogramProduct, "products")

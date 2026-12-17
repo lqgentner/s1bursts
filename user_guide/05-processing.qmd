@@ -111,8 +111,9 @@ stitched = stitch_interferograms(interferograms.products, fm)
 
 Orbits and the DEM leave the two acquisitions of a pair slightly misaligned
 along the track, which steps the phase where two bursts overlap. Stitching
-measures that misalignment in the overlaps and removes it from every burst
-(Enhanced Spectral Diversity); `esd=False` turns this off.
+measures that misalignment in the overlaps and removes it from every burst,
+with Enhanced Spectral Diversity (Prats-Iraola et al., 2012[^prats];
+Yagüe-Martínez et al., 2016[^yague]); `esd=False` turns this off.
 
 The [interferogram tutorial](etna-interferogram.qmd) shows both steps.
 Interferograms are experimental, and the phase is wrapped. Its fringes match
@@ -171,3 +172,14 @@ instead.
 [^small]: Small, D. (2011). Flattening gamma: Radiometric terrain correction
     for SAR imagery. *IEEE Transactions on Geoscience and Remote Sensing*,
     49(8), 3081–3093. <https://doi.org/10.1109/TGRS.2011.2120616>
+
+[^prats]: Prats-Iraola, P., Scheiber, R., Marotti, L., Wollstadt, S., &
+    Reigber, A. (2012). TOPS interferometry with TerraSAR-X. *IEEE
+    Transactions on Geoscience and Remote Sensing*, 50(8), 3179–3188.
+    <https://doi.org/10.1109/TGRS.2011.2178247>
+
+[^yague]: Yagüe-Martínez, N., Prats-Iraola, P., Rodríguez González, F.,
+    Brcic, R., Shau, R., Geudtner, D., Eineder, M., & Bamler, R. (2016).
+    Interferometric processing of Sentinel-1 TOPS data. *IEEE Transactions on
+    Geoscience and Remote Sensing*, 54(4), 2220–2234.
+    <https://doi.org/10.1109/TGRS.2015.2497902>

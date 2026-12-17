@@ -1,5 +1,8 @@
 """Enhanced Spectral Diversity (ESD) for stitched interferograms.
 
+ESD follows Prats-Iraola et al. (2012) and, for Sentinel-1, Yague-Martinez et
+al. (2016); both are cited in full by ``stitch_interferograms``.
+
 Geometric coregistration, from orbits and a DEM, leaves a small azimuth
 misregistration between the two acquisitions of a pair. In TOPS mode the
 azimuth spectrum of a burst sweeps through a Doppler centroid ``f_DC`` that
