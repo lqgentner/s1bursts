@@ -45,7 +45,9 @@ from s1bursts.errors import ConfigurationError
 from s1bursts.esd import MIN_BLOCKS, DopplerCentroid
 from s1bursts.product import Layer, RTCLRWComposite
 from s1bursts.snap_client import (
+    _EPHEMERIS_JAR,
     EXTERNAL_DEM_FIXED_IN,
+    _module_version,
     _resolve_gpt_path,
     external_dem_needs_half_pixel_shift,
     snap_dem_module_version,
@@ -809,6 +811,14 @@ def dem_sampling(tmp_path_factory: pytest.TempPathFactory) -> DEMProbe:
         _resolve_gpt_path(None, _settings.snap),
         tmp_path_factory.mktemp("s1bursts-dem-probe"),
     )
+
+
+@requires_snap
+def test_the_orbit_module_version_is_readable() -> None:
+    """The annotated-orbit warning reads this jar, so its path must match the installation."""
+    gpt = _resolve_gpt_path(None, _settings.snap)
+
+    assert _module_version(gpt, _EPHEMERIS_JAR) is not None
 
 
 class TestExternalDEMSampling:

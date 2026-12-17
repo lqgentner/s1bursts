@@ -18,7 +18,12 @@ from s1bursts.product import (
     _check_output_crs,
 )
 from s1bursts.settings_check import _skip_existing
-from s1bursts.snap_client import SNAPClient, SNAPConfig, _item_failure
+from s1bursts.snap_client import (
+    SNAPClient,
+    SNAPConfig,
+    _item_failure,
+    _warn_if_annotated_orbit,
+)
 from s1bursts.snap_graph import (
     CoherenceConfig,
     GTCConfig,
@@ -353,6 +358,7 @@ class BurstProcessor:
             msg = f"`config` must be an InterferogramConfig, received '{type(cfg).__name__}'."
             raise TypeError(msg)
         utm_crs = _check_output_crs(crs)
+        _warn_if_annotated_orbit(self.config.resolved_gpt_path, self.config.resolved_snap_version)
         client = self.snap_client
         return self._run(
             pairs,

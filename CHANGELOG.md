@@ -35,6 +35,9 @@ validated against an independent processor.
   interferogram. The default, `None`, leaves coherence products unchanged.
 - `CoregisteredConfig`, the shared base of `CoherenceConfig` and
   `InterferogramConfig`.
+- `create_interferograms()` warns under SNAP 14.0.0 to 14.0.2, which compute
+  interferogram phase from the orbit annotated in the SLC instead of the precise
+  orbit.
 
 ### Changed
 

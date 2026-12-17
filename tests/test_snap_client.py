@@ -45,6 +45,7 @@ from s1bursts.snap_client import (
     _extract_gpt_error,
     _quiet_staging_reads,
     _resolve_gpt_path,
+    _warn_if_annotated_orbit,
     external_dem_needs_half_pixel_shift,
     snap_dem_module_version,
     snap_version,
@@ -229,6 +230,55 @@ class _SnapInstall:
 @pytest.fixture
 def snap_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _SnapInstall:
     return _SnapInstall(tmp_path, monkeypatch)
+
+
+def _write_ephemeris_jar(modules: Path, version: str) -> None:
+    """Write the microwave toolbox's ``sar-io-ephemeris`` jar declaring ``version``."""
+    modules.mkdir(parents=True)
+    with zipfile.ZipFile(modules / "eu-esa-microwavetbx-sar-io-ephemeris.jar", "w") as archive:
+        archive.writestr("META-INF/MANIFEST.MF", _manifest(version))
+
+
+class TestAnnotatedOrbitWarning:
+    """SNAP 14.0.0 to 14.0.2 get interferogram phase wrong, which users are told."""
+
+    def test_an_affected_toolbox_is_warned_about(
+        self, snap_install: _SnapInstall, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_ephemeris_jar(snap_install.root / "install" / "microwavetbx" / "modules", "14.0.2")
+
+        _warn_if_annotated_orbit(snap_install.gpt, (14, 0, 0))
+
+        assert "phase is wrong" in caplog.text
+        assert "microwave toolbox 14.0.2" in caplog.text
+
+    def test_an_unknown_toolbox_version_is_warned_about(
+        self, snap_install: _SnapInstall, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _warn_if_annotated_orbit(snap_install.gpt, (14, 0, 0))
+
+        assert "of unknown version" in caplog.text
+
+    def test_the_fix_in_the_userdir_silences_it(
+        self, snap_install: _SnapInstall, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_ephemeris_jar(snap_install.root / "install" / "microwavetbx" / "modules", "14.0.2")
+        _write_ephemeris_jar(snap_install.home / ".snap" / "system" / "modules", "14.0.3")
+
+        _warn_if_annotated_orbit(snap_install.gpt, (14, 0, 0))
+
+        assert caplog.text == ""
+
+    @pytest.mark.parametrize("version", [(13, 0, 0), (15, 0, 0), None])
+    def test_other_snap_versions_are_not_warned_about(
+        self,
+        snap_install: _SnapInstall,
+        caplog: pytest.LogCaptureFixture,
+        version: tuple[int, ...] | None,
+    ) -> None:
+        _warn_if_annotated_orbit(snap_install.gpt, version)
+
+        assert caplog.text == ""
 
 
 class TestSnapDemModuleVersion:

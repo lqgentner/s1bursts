@@ -165,7 +165,17 @@ def snap_version(gpt_path: Path) -> tuple[int, ...] | None:
 # measures the installed SNAP and fails if this drifts from what it does.
 EXTERNAL_DEM_FIXED_IN: Final[tuple[int, ...]] = (14, 0, 2)
 
-_SNAP_DEM_JAR: Final = Path("modules") / "org-esa-snap-snap-dem.jar"
+_SNAP_DEM_JAR: Final = Path("snap") / "modules" / "org-esa-snap-snap-dem.jar"
+
+# First version of the microwave toolbox's `sar-io-ephemeris` module whose
+# Apply-Orbit-File passes the precise orbit to the operators after it in a graph
+# (see `_apply_orbit_file` in snap_graph.py). The fix is merged into 14.x for
+# 14.0.3, unreleased as of December 2026, so the number is the expected one.
+_ANNOTATED_ORBIT_FIXED_IN: Final[tuple[int, ...]] = (14, 0, 3)
+
+_EPHEMERIS_JAR: Final = (
+    Path("microwavetbx") / "modules" / "eu-esa-microwavetbx-sar-io-ephemeris.jar"
+)
 
 
 def _jar_module_version(jar: Path) -> tuple[int, ...] | None:
@@ -219,16 +229,35 @@ def snap_dem_module_version(gpt_path: Path) -> tuple[int, ...] | None:
         The version as a comparable tuple, e.g. ``(14, 0, 2)``, or ``None``
         where no jar is found or its manifest is unreadable.
     """
+    return _module_version(gpt_path, _SNAP_DEM_JAR)
+
+
+def _module_version(gpt_path: Path, jar: Path) -> tuple[int, ...] | None:
+    """Return the newer version of a module jar, in the installation or the userdir."""
     install_dir = gpt_path.parent.parent
-    clusters = [install_dir / "snap"]
+    # An update in the userdir lands in its modules directory, without the cluster.
+    paths = [install_dir / jar]
     if (user_dir := _snap_user_dir(install_dir)) is not None:
-        clusters.append(user_dir)
-    versions = [
-        version
-        for cluster in clusters
-        if (version := _jar_module_version(cluster / _SNAP_DEM_JAR)) is not None
-    ]
+        paths.append(user_dir / "modules" / jar.name)
+    versions = [version for path in paths if (version := _jar_module_version(path)) is not None]
     return max(versions, default=None)
+
+
+def _warn_if_annotated_orbit(gpt_path: Path, version: tuple[int, ...] | None) -> None:
+    """Warn that SNAP 14.0.0 to 14.0.2 compute interferogram phase from the annotated orbit."""
+    if version is None or version[:2] != (14, 0):
+        return
+    module = _module_version(gpt_path, _EPHEMERIS_JAR)
+    if module is not None and module >= _ANNOTATED_ORBIT_FIXED_IN:
+        return
+    logger.warning(
+        "SNAP at '%s' (microwave toolbox %s) computes interferogram phase from the orbit "
+        "annotated in the SLC instead of the precise orbit, so the phase is wrong. Use "
+        "SNAP 13, or update SNAP 14 to microwave toolbox %s or later.",
+        gpt_path,
+        "of unknown version" if module is None else ".".join(map(str, module)),
+        ".".join(map(str, _ANNOTATED_ORBIT_FIXED_IN)),
+    )
 
 
 def external_dem_needs_half_pixel_shift(bin_dir: Path | None = None) -> bool:
