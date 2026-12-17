@@ -33,7 +33,11 @@ from tests.insar_validation import (
     seam_step,
     wrapped_difference,
 )
-from tests.validation_toolchain import workdir
+from tests.validation_toolchain import (
+    ANNOTATED_ORBIT_SKIP,
+    snap_uses_annotated_orbit,
+    workdir,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -66,11 +70,12 @@ BLOCK_KEY = f"block_{BLOCK}x{BLOCK}_{int(BLOCK * GRID_SPACING)}m"
 # Goldstein-filtered and ours is not, so the two never agree pixel for pixel;
 # what must hold is that they describe the same fringes.
 MIN_PHASE_AGREEMENT = 0.45
-# The constant offset is not bounded: it does not change what the fringes say,
-# and it moves with the SNAP version (see fixtures/REFERENCE.md). A missing or
-# doubled flat-earth or topographic phase tilts the difference instead, and a
-# reversed conjugation fails its own test. 0.06 rad/km is still under 5 rad
-# across a whole burst.
+# The constant offset is unexplained and reaches 0.87 rad on the Etna pair
+# (see fixtures/REFERENCE.md). A constant does not change what the fringes say,
+# but a phase computed from the annotated orbit moves it by about 1.8 rad.
+MAX_PHASE_OFFSET_RAD = 1.2
+# A missing or doubled flat-earth or topographic phase tilts the difference;
+# 0.06 rad/km is still under 5 rad across a whole burst.
 MAX_PHASE_RAMP_RAD_PER_KM = 0.06
 
 # Seam bounds. Both processors coregister a burst geometrically, without ESD,
@@ -101,6 +106,10 @@ def _earthdata_credentials() -> bool:
 requires_prerequisites = pytest.mark.skipif(
     not (_settings_have_cdse() and _gpt_available() and _earthdata_credentials()),
     reason="needs CDSE credentials, Earthdata credentials, and a resolvable SNAP `gpt`",
+)
+# Coherence is the magnitude of the pair and does not depend on the orbit's error.
+requires_precise_orbit = pytest.mark.skipif(
+    snap_uses_annotated_orbit(), reason=ANNOTATED_ORBIT_SKIP
 )
 
 
@@ -311,6 +320,7 @@ class TestSaturatedReferenceContract:
 
 @pytest.mark.validation
 @requires_prerequisites
+@requires_precise_orbit
 @pytest.mark.parametrize("scene", PHASE_SCENES, ids=_scene_ids(PHASE_SCENES))
 class TestPhaseContract:
     """Claims about the wrapped phase of the interferogram."""
@@ -342,14 +352,17 @@ class TestPhaseContract:
             f"({phase['resultant_length']})"
         )
 
-    def test_no_ramp_separates_the_two(
+    def test_the_offset_and_ramp_stay_bounded(
         self,
         scene: Scene,
         campaign: Callable[[Scene], dict[str, Any]],
     ) -> None:
-        """Check that no planar phase separates the two."""
+        """Check that no constant or planar phase separates the two."""
         phase = campaign(scene)["phase"]
 
+        assert abs(phase["offset_rad"]) < MAX_PHASE_OFFSET_RAD, (
+            f"{scene.name}: the phase is offset from HyP3's by {phase['offset_rad']} rad"
+        )
         ramp = phase["ramp_rad_per_km"]
         assert max(abs(value) for value in ramp) < MAX_PHASE_RAMP_RAD_PER_KM, (
             f"{scene.name}: the difference to HyP3 tilts by {ramp} rad/km (row, column)"
@@ -358,6 +371,7 @@ class TestPhaseContract:
 
 @pytest.mark.validation
 @requires_prerequisites
+@requires_precise_orbit
 @pytest.mark.parametrize("seam", SEAMS, ids=["+".join(s.name for s in seam) for seam in SEAMS])
 class TestSeamContract:
     """Claims about the phase step between neighbouring bursts."""

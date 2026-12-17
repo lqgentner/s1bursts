@@ -21,7 +21,7 @@ import numpy as np
 import s1bursts
 from s1bursts.config import get_settings
 from s1bursts.errors import ConfigurationError
-from s1bursts.snap_client import _resolve_gpt_path
+from s1bursts.snap_client import _resolve_gpt_path, _uses_annotated_orbit
 from s1bursts.snap_client import snap_version as _resolved_snap_version
 
 if TYPE_CHECKING:
@@ -30,6 +30,12 @@ if TYPE_CHECKING:
     from s1bursts.snap_graph import GeocodingConfig
 
 WORKDIR_ENV = "S1BURSTS_VALIDATION_WORKDIR"
+
+# A known SNAP bug, not a missing prerequisite, so strict mode lets it skip.
+ANNOTATED_ORBIT_SKIP = (
+    "SNAP 14.0.0 to 14.0.2 compute interferogram phase from the orbit annotated in the "
+    "SLC; validate the phase under SNAP 13 or 14.0.3 and later"
+)
 
 
 def workdir(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
@@ -53,6 +59,14 @@ def snap_home() -> Path | None:
     with suppress(ConfigurationError, OSError):
         return Path(_resolve_gpt_path(None, get_settings().snap)).parent.parent
     return None
+
+
+def snap_uses_annotated_orbit() -> bool:
+    """Whether the resolved SNAP gets interferogram phase wrong; False if none resolves."""
+    with suppress(ConfigurationError, OSError):
+        gpt = _resolve_gpt_path(None, get_settings().snap)
+        return _uses_annotated_orbit(gpt, _resolved_snap_version(gpt))
+    return False
 
 
 def snap_version() -> str:

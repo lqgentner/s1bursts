@@ -243,13 +243,19 @@ def _module_version(gpt_path: Path, jar: Path) -> tuple[int, ...] | None:
     return max(versions, default=None)
 
 
+def _uses_annotated_orbit(gpt_path: Path, version: tuple[int, ...] | None) -> bool:
+    """Whether SNAP 14.0.0 to 14.0.2 compute interferogram phase from the annotated orbit."""
+    if version is None or version[:2] != (14, 0):
+        return False
+    module = _module_version(gpt_path, _EPHEMERIS_JAR)
+    return module is None or module < _ANNOTATED_ORBIT_FIXED_IN
+
+
 def _warn_if_annotated_orbit(gpt_path: Path, version: tuple[int, ...] | None) -> None:
     """Warn that SNAP 14.0.0 to 14.0.2 compute interferogram phase from the annotated orbit."""
-    if version is None or version[:2] != (14, 0):
+    if not _uses_annotated_orbit(gpt_path, version):
         return
     module = _module_version(gpt_path, _EPHEMERIS_JAR)
-    if module is not None and module >= _ANNOTATED_ORBIT_FIXED_IN:
-        return
     logger.warning(
         "SNAP at '%s' (microwave toolbox %s) computes interferogram phase from the orbit "
         "annotated in the SLC instead of the precise orbit, so the phase is wrong. Use "
