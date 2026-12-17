@@ -9,7 +9,7 @@ Contributions are welcome as issues and pull requests on
 [GitHub](https://github.com/lqgentner/s1bursts). This page covers setting up a
 development environment and building this documentation.
 [`AGENTS.md`](https://github.com/lqgentner/s1bursts/blob/main/AGENTS.md)
-holds the development guidelines, and `docs/design/` the reasoning behind the
+holds the development guidelines, and `design/` the reasoning behind the
 design.
 
 ## Set up and test
@@ -48,8 +48,9 @@ When the spelling check reports a correct term, add it to
 
 The site is built with [Great Docs](https://posit-dev.github.io/great-docs/),
 which renders through [Quarto](https://quarto.org/). The `docs` group installs
-both. Guide pages live in `user_guide/`, the API reference comes from the docstrings, and
-`great-docs.yml` configures the site:
+both. The sources live in `docs/`: guide pages in `docs/user_guide/`, the logo and
+favicon in `docs/assets/`, and `docs/great-docs.yml`, which configures the site. The
+API reference comes from the docstrings:
 
 ```{.bash}
 uv sync --group docs
@@ -57,15 +58,15 @@ uv run great-docs build
 uv run great-docs preview
 ```
 
-The build writes the site to `great-docs/_site/`, which is generated and never
+The build writes the site to `docs/_site/`, which is generated and never
 edited by hand.
 
 ## Frozen tutorials
 
 The tutorials download real data and run SNAP, which takes too long for every
-build. Their results are therefore frozen: `_freeze/` stores each page's
+build. Their results are therefore frozen: `docs/_freeze/` stores each page's
 rendered output and figures, and builds reuse it without running the code. CI
-builds the site from `_freeze/` alone, without credentials or SNAP.
+builds the site from `docs/_freeze/` alone, without credentials or SNAP.
 
 Refresh a frozen page after changing its code, its text or the API it uses.
 The frozen output includes the text, so the site shows an edit only after the
@@ -74,10 +75,10 @@ the page, so it needs `.env` and SNAP. Downloads and products are cached in
 `cache/docs/` and reused. Refresh one page per command, then rebuild:
 
 ```{.bash}
-uv run great-docs freeze user_guide/10-glacier-backscatter.qmd
+uv run great-docs freeze docs/user_guide/10-glacier-backscatter.qmd
 uv run great-docs build
 ```
 
-Review the new figures and the `_freeze/` diff before committing. Each frozen
+Review the new figures and the `docs/_freeze/` diff before committing. Each frozen
 page ends with its run details: the date, the s1bursts version and the SNAP
 version it was run with.

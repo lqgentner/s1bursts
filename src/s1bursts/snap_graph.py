@@ -236,7 +236,7 @@ def _back_geocoding(
     resampling: str,
     nodata: float,
 ) -> str:
-    # SNAP 14 renamed the stack's band suffixes; see docs/design/snap-versions.md.
+    # SNAP 14 renamed the stack's band suffixes; see design/snap-versions.md.
     node = _new_node(graph, node_id, "Back-Geocoding", [primary, secondary])
     p = _new_params(node)
     dem_name, dem_file = _dem_attrs(dem)
@@ -277,7 +277,7 @@ def _coherence(
     _add_param(p, "srpNumberPoints", 501)
     _add_param(p, "orbitDegree", 3)
     # Pinned off: SNAP 14 would replace the requested azimuth window
-    # (docs/design/snap-versions.md).
+    # (design/snap-versions.md).
     _add_param(p, "squarePixel", value=False)
     _add_param(p, "subtractTopographicPhase", subtract_topographic_phase)
     # ``None`` for a SNAP that does not know the option; see
@@ -488,7 +488,7 @@ def xml_to_mermaid(graph_xml: str) -> str:
 # Finite and exact in float32, so that SNAP 13 and 14 both detect it, and
 # below every band, the signed interferogram parts (magnitude under 2**31)
 # included. `_finalize_product` converts it to the product's no-data (NaN by
-# default). See docs/design/nodata.md.
+# default). See design/nodata.md.
 NODATA_SENTINEL: Final = -1099511627776.0  # -2**40
 
 _SENTINEL_EXPR = repr(NODATA_SENTINEL)
@@ -747,7 +747,7 @@ def build_backscatter_graph(cfg: BackscatterConfig) -> str:
             oversampling=rtc.dem_oversampling,
         )
     # Must sit between Terrain-Flattening and Terrain-Correction; see
-    # docs/design/nodata.md.
+    # design/nodata.md.
     if cfg.replace_zeros_with_nan:
         src = _band_maths(
             g,
@@ -800,7 +800,7 @@ def build_coherence_graph(
     src = _build_pair_prefix(g, cfg)
     win_rg, win_az = cfg.window
     # The window sets the looks; the optional Multilook below only follows the
-    # estimator (docs/design/products.md).
+    # estimator (design/products.md).
     src = _coherence(
         g,
         "Coherence",

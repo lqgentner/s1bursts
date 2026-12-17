@@ -15,8 +15,6 @@ site_url: "https://lqgentner.github.io/s1bursts/"
 source:
   enabled: true
   branch: main
-  placement: usage
-
 
 # Author Information
 # ------------------
@@ -33,15 +31,11 @@ authors:
 logo: assets/s1burst-logo.svg
 # The bursts are illegible at tab size, so the favicon is the bare "S1". Great
 # Docs derives its Apple touch icon from the same file; the docs workflow
-# replaces that with `assets/s1burst-favicon.svg`.
+# replaces that with `docs/assets/s1burst-favicon.svg`.
 favicon: assets/s1burst-favicon-small.svg
 
 hero:
   name: false
-
-# Avoid duplicating the site name in page titles.
-seo:
-  title_template: "{page_title}"
 
 # Theming
 # -------
@@ -79,6 +73,10 @@ nav_icons:
 
 # API Reference Structure
 # -----------------------
+# Keep every member on its class's page, as before 0.18, rather than giving each
+# member of a class with more than five its own page.
+members_on_same_page: true
+
 reference:
   title: "API Reference"
   desc: >-
