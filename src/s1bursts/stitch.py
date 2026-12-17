@@ -497,16 +497,19 @@ def _esd_block(
         for k, w in zip(seam, windows, strict=True)
     ]
     product = pair[0] * np.conj(pair[1])
-    finite = np.isfinite(product)
-    if finite.sum() < min_pixels:
+    magnitude = np.abs(product)
+    # A pixel without magnitude has no phase to vote with.
+    kept = np.isfinite(product) & (magnitude > 0)
+    if kept.sum() < min_pixels:
         return None
-    weakest = np.minimum(coherence[0][usable], coherence[1][usable]).astype(np.float64)
+    phasors = product[kept] / magnitude[kept]
+    weakest = np.minimum(coherence[0][usable], coherence[1][usable])[kept].astype(np.float64)
     return _EsdBlock(
         seam=seam,
-        phase_sum=complex(product[finite].sum()),
-        magnitude_sum=float(np.abs(product[finite]).sum()),
+        phase_sum=complex((weakest * phasors).sum()),
+        consistency=float(abs(phasors.mean())),
         doppler_difference=difference,
-        weight=float((weakest[finite] ** 2).sum()) * difference**2,
+        weight=float((weakest**2).sum()) * difference**2,
     )
 
 

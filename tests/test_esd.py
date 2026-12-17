@@ -103,8 +103,8 @@ def _block(
     phase = 2 * np.pi * difference * shift
     return _EsdBlock(
         seam=seam,
-        phase_sum=complex(consistency * 1000 * np.exp(1j * phase)),
-        magnitude_sum=1000.0,
+        phase_sum=complex(1000 * np.exp(1j * phase)),
+        consistency=consistency,
         doppler_difference=difference,
         weight=weight,
     )
@@ -127,7 +127,7 @@ def test_the_shift_is_the_weighted_median_of_the_accepted_blocks() -> None:
         _block(80e-6, seam=(0, 1), weight=2.0),
         _block(_SHIFT, seam=(1, 2), weight=2.0),
         # Noise: its phase points anywhere.
-        _block(-90e-6, seam=(2, 3), consistency=0.3, weight=50.0),
+        _block(-90e-6, seam=(2, 3), consistency=0.1, weight=50.0),
     ]
 
     estimate = _estimate_shift(blocks)
@@ -142,18 +142,10 @@ def test_the_shift_is_the_weighted_median_of_the_accepted_blocks() -> None:
 
 
 def test_too_few_accepted_blocks_leave_the_shift_unknown() -> None:
-    blocks = [_block(_SHIFT)] * (MIN_BLOCKS - 1) + [_block(_SHIFT, consistency=0.5)] * 10
+    blocks = [_block(_SHIFT)] * (MIN_BLOCKS - 1) + [_block(_SHIFT, consistency=0.3)] * 10
 
     estimate = _estimate_shift(blocks)
 
     assert estimate.shift is None
     assert (estimate.blocks, estimate.accepted, estimate.seams) == (MIN_BLOCKS + 9, 2, 1)
     assert estimate.seam_steps == ()
-
-
-def test_a_block_without_magnitude_is_not_consistent() -> None:
-    block = _EsdBlock(
-        seam=(0, 1), phase_sum=0j, magnitude_sum=0.0, doppler_difference=4800.0, weight=1.0
-    )
-
-    assert block.consistency == 0.0

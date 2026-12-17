@@ -1118,7 +1118,8 @@ def _esd_tags(estimate: _EsdEstimate) -> dict[str, str]:
         "ESD_METHOD": (
             f"weighted median of the azimuth shifts of {BLOCK_SIZE_M / 1000:g} km "
             f"burst-overlap blocks of pixels with coherence above {MIN_COHERENCE:g}, "
-            f"accepted at a phase consistency of {MIN_PHASE_CONSISTENCY:g} or more"
+            "from coherence-weighted unit phasors, accepted at a unit-phasor phase "
+            f"consistency of {MIN_PHASE_CONSISTENCY:g} or more"
         ),
         "ESD_AZIMUTH_SHIFT": UNKNOWN
         if estimate.shift is None

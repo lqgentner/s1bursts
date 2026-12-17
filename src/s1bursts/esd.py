@@ -9,16 +9,19 @@ overlap, they see the same ground at Doppler centroids 4 to 5 kHz apart, and the
 phase steps across the seam.
 
 The phase of the overlap, ``angle(I1 conj(I2)) = 2 pi (f1 - f2) dt``, measures
-``dt``. The overlaps are cut into blocks of 2.5 km. A block counts when its
-pixels agree on one phase difference: its phase consistency, the length of the
-sum of its pixels' ``I1 conj(I2)`` over the sum of their lengths, is at least
-0.7. That is the block's own coherence over hundreds of pixels, whose noise
-level is far below 0.7 for any estimation window, so the gate needs no
-calibration. Noise blocks pass a pixel-coherence threshold, because the
-coherence estimator is biased upward at low coherence, but not this one. The
-shift of a pair is the weighted median of its blocks' shifts, which stays put
-while coherent outliers, such as ground motion, carry less than half the
-weight. Each burst is then corrected by ``exp(-2j pi f_DC dt)``.
+``dt``. The overlaps are cut into blocks of 2.5 km, and each pixel's
+``I1 conj(I2)`` is reduced to its unit phasor, so that every pixel counts once
+and a few bright ones cannot steer a block. A block counts when its pixels
+agree on one phase difference: its phase consistency, the length of the mean
+of its unit phasors, is at least 0.4. For ``n`` independent pixels of pure
+noise that happens with a probability of ``exp(-0.16 n)``, whatever the
+coherence window, so the gate needs no calibration. Noise blocks pass a
+pixel-coherence threshold, because the coherence estimator is biased upward at
+low coherence, but not this one. A block's phase is that of its unit phasors
+weighted by coherence, and the shift of a pair is the weighted median of its
+blocks' shifts, which stays put while coherent outliers, such as ground
+motion, carry less than half the weight. Each burst is then corrected by
+``exp(-2j pi f_DC dt)``.
 
 One shift per pair holds along an orbit: on 15 Alpine orbits of 130-540 km,
 no along-track model predicted left-out bursts better than a constant.
@@ -73,8 +76,8 @@ BLOCK_SIZE_M = 2500.0
 MIN_COHERENCE = 0.3
 """Pixels of a block need at least this coherence in both bursts."""
 
-MIN_PHASE_CONSISTENCY = 0.7
-"""A block counts when its pixels' phase differences agree at least this well."""
+MIN_PHASE_CONSISTENCY = 0.4
+"""A block counts when the mean of its pixels' unit phasors is at least this long."""
 
 MIN_BLOCKS = 3
 """Fewer accepted blocks leave the pair uncorrected."""
@@ -86,8 +89,9 @@ MIN_DOPPLER_DIFFERENCE_HZ = 500.0
 """A block needs this Doppler difference between its bursts for its phase to measure a shift."""
 
 # A coarser grid needs the area of MIN_BLOCK_PIXELS at 20 m, else a 2 km overlap never
-# fills a block; 30 pixels still put the noise level of a block's phase consistency,
-# sqrt(pi / 4n), at 0.16, far below MIN_PHASE_CONSISTENCY.
+# fills a block; 30 independent pixels of pure noise still reach MIN_PHASE_CONSISTENCY
+# with a probability of only exp(-30 * 0.4**2), 0.8 %. Geocoding onto a grid finer than
+# the SLC correlates neighbouring pixels, which raises that a little.
 _MIN_BLOCK_AREA_M2 = MIN_BLOCK_PIXELS * 20.0**2
 _MIN_BLOCK_PIXELS_FLOOR = 30
 
@@ -359,9 +363,11 @@ class _EsdBlock:
     seam
         Indices of the two bursts, first and second.
     phase_sum
-        Sum of ``I1 conj(I2)`` over the block's pixels.
-    magnitude_sum
-        Sum of ``abs(I1 conj(I2))`` over the same pixels.
+        Sum over the block's pixels of the unit phasor of ``I1 conj(I2)``,
+        weighted by the smaller coherence of the two bursts.
+    consistency
+        Length of the mean of the unweighted unit phasors: 1 when every pixel
+        agrees, about ``sqrt(pi / 4n)`` for ``n`` pixels of noise.
     doppler_difference
         Mean of ``f1 - f2`` over the pixels, in hertz.
     weight
@@ -371,14 +377,9 @@ class _EsdBlock:
 
     seam: tuple[int, int]
     phase_sum: complex
-    magnitude_sum: float
+    consistency: float
     doppler_difference: float
     weight: float
-
-    @property
-    def consistency(self) -> float:
-        """Length of the phase sum over the sum of lengths: 1 when every pixel agrees."""
-        return abs(self.phase_sum) / self.magnitude_sum if self.magnitude_sum > 0 else 0.0
 
     @property
     def shift(self) -> float:

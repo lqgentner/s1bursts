@@ -71,12 +71,13 @@ def _write(
     tags: dict[str, str] | None = None,
     north: float = 5_100_000.0,
     height: int = 200,
+    amplitude: float | np.ndarray = 1.0,
 ) -> None:
     path = fm.get_product_path(product)
     path.parent.mkdir(parents=True, exist_ok=True)
     angle = np.broadcast_to(np.asarray(phase, dtype=np.float32), (height, width))
-    real = np.cos(angle)
-    imag = np.sin(angle)
+    real = amplitude * np.cos(angle)
+    imag = amplitude * np.sin(angle)
     coh = np.broadcast_to(np.asarray(coherence, dtype=np.float32), (height, width))
     profile = {
         "driver": "GTiff",
@@ -589,7 +590,7 @@ class TestEsd:
             "1",
         )
         assert tags["ESD_SEAM_STEP_MAX"] == "0.000 rad"
-        assert "phase consistency of 0.7" in tags["ESD_METHOD"]
+        assert "phase consistency of 0.4" in tags["ESD_METHOD"]
 
     def test_without_esd_the_seam_steps(self, fm: FileManager) -> None:
         a, b = self._pair(fm)
@@ -614,6 +615,60 @@ class TestEsd:
         with fm.open(result) as ds:
             np.testing.assert_allclose(ds.read(1), _BASE_PHASE, atol=1e-5)
         assert "orbits of the pair may be wrong" in caplog.text
+
+    def test_bright_pixels_do_not_carry_a_block_of_noise(self, fm: FileManager) -> None:
+        """Every pixel votes once, so 2 % bright pixels cannot make noise look consistent."""
+        # When blocks summed I1 conj(I2) as it is, the bright pixels made such blocks pass.
+        a, b = _product(1), _product(2)
+        rng = np.random.default_rng(0)
+        bright = np.zeros((800, 60), dtype=bool)
+        bright[::7, ::7] = True
+        noise = rng.uniform(-np.pi, np.pi, (800, 60))
+        for product, west, hertz, phase in (
+            (a, 400_000.0, 2400.0, np.where(bright, 2 * np.pi * 2400.0 * 60e-6, 0.0)),
+            (b, 400_400.0, -2400.0, np.where(bright, -2 * np.pi * 2400.0 * 60e-6, noise)),
+        ):
+            _write(
+                fm,
+                product,
+                west=west,
+                width=60,
+                height=800,
+                phase=phase,
+                coherence=0.9,
+                tags=_doppler(hertz),
+                amplitude=np.where(bright, 30.0, 1.0),
+            )
+
+        [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+        with fm.open(result) as ds:
+            tags = ds.tags()
+        assert tags["ESD_AZIMUTH_SHIFT"] == "N/A"
+        assert (tags["ESD_BLOCKS"], tags["ESD_BLOCKS_ACCEPTED"]) == ("4", "0")
+
+    def test_pixels_without_amplitude_form_no_block(self, fm: FileManager) -> None:
+        a, b = _product(1), _product(2)
+        for product, west, hertz, amplitude in (
+            (a, 400_000.0, 2400.0, 1.0),
+            (b, 400_400.0, -2400.0, 0.0),
+        ):
+            _write(
+                fm,
+                product,
+                west=west,
+                width=60,
+                height=800,
+                phase=0.0,
+                coherence=0.9,
+                tags=_doppler(hertz),
+                amplitude=amplitude,
+            )
+
+        [result] = stitch_interferograms([a, b], fm, burst_edge_trim=False)
+
+        with fm.open(result) as ds:
+            assert ds.tags()["ESD_BLOCKS"] == "0"
 
     def test_a_single_burst_needs_no_doppler_centroid(self, fm: FileManager) -> None:
         a = _product(1)
