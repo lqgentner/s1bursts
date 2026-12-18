@@ -54,6 +54,15 @@ s1bursts can now produce interferograms.
 
 ### Fixed
 
+- Products from IPF 003.10 acquisitions (2019-06-26 to 2020-01-29) could
+  lack the last 5 km of a burst along track, about a quarter of its area,
+  because ESA's annotation misplaces the burst's end by about 20 km. This hit
+  the last burst of most slices, so composites of that period have strips with
+  fewer observations. Processing now corrects the annotation in a temporary
+  copy, and stored SLCs stay unchanged. The skip check cannot recognize
+  affected products, so recreate those of that period with `overwrite=True`.
+  Affected products record s1bursts 0.9.1 or earlier in
+  `PIPELINE_SOFTWARE_VERSION`.
 - Parallel SNAP workers could leave the `rasterio` logger at `ERROR` for the
   rest of the process, hiding its warnings. Each worker raises the level while
   it reads SNAP's output, and two overlapping workers could restore it in the
