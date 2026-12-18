@@ -3,7 +3,7 @@
 Every burst loses the pixels along its data edge that multilooking or the
 coherence window has darkened, and each remaining pixel comes from the burst
 whose data edge is farthest from it, which puts the seam on the midline of
-every overlap. docs/design/burst-overlaps.md gives the reasoning and the
+every overlap. design/burst-overlaps.md gives the reasoning and the
 measurements.
 """
 

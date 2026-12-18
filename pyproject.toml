@@ -88,7 +88,7 @@ validation = [
 # Documentation toolchain. `great-docs` renders the site via Quarto, pinned
 # exactly so local and CI builds render alike.
 docs = [
-    "great-docs[svg]>=0.17",
+    "great-docs[svg]>=0.18",
     "quarto-cli==1.11.9",
     "matplotlib>=3.11.2",
     "pyarrow>=26.0.0",

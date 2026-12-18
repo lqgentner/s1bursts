@@ -30,7 +30,7 @@ jobs:
         run: |
           uv sync --locked --all-extras --group docs
 
-      # Versioned _freeze/ outputs supply the expensive CDSE/SNAP tutorials.
+      # Versioned docs/_freeze/ outputs supply the expensive CDSE/SNAP tutorials.
       # CI requires neither credentials nor a SNAP installation.
       - name: Build site
         run: uv run great-docs build
@@ -38,7 +38,8 @@ jobs:
       # Great Docs links every documented object to its source in this
       # repository, so the classes re-exported from freezebase point at the
       # copy in .venv, which is not on GitHub. Point them at freezebase's own
-      # repository, at the tag of the version the lockfile installs.
+      # repository, at the tag of the version the lockfile installs. The
+      # Markdown copy of each page carries the same links.
       - name: Link re-exported classes to freezebase
         run: |
           uv run python - <<'EOF'
@@ -54,7 +55,8 @@ jobs:
               f"https://github.com/lqgentner/freezebase/blob/v{version('freezebase')}"
               "/src/freezebase/"
           )
-          for page in Path("great-docs/_site").rglob("*.html"):
+          pages = Path("docs/_site").rglob("*")
+          for page in (p for p in pages if p.suffix in {".html", ".md"}):
               text = page.read_text(encoding="utf-8")
               if pattern.search(text):
                   page.write_text(pattern.sub(target, text), encoding="utf-8")
@@ -66,8 +68,8 @@ jobs:
       - name: Render Apple touch icon
         run: >-
           uv run python -c "import cairosvg;
-          cairosvg.svg2png(url='assets/s1burst-favicon.svg',
-          write_to='great-docs/_site/apple-touch-icon.png',
+          cairosvg.svg2png(url='docs/assets/s1burst-favicon.svg',
+          write_to='docs/_site/apple-touch-icon.png',
           output_width=180, output_height=180)"
 
       # On main the Pages artifact below carries the site instead.
@@ -76,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: docs-html
-          path: great-docs/_site
+          path: docs/_site
           include-hidden-files: true
 
       # Not in the deploy job: deploy-pages may not yet see its own job's upload.
@@ -86,7 +88,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
         with:
-          path: great-docs/_site
+          path: docs/_site
           include-hidden-files: true
 
   publish-docs:

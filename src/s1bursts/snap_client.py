@@ -121,7 +121,7 @@ def _resolve_gpt_path(bin_dir: Path | None, snap_settings: SNAPSettings) -> Path
 
 # Tested versions, as (major, minor). The CI matrix and README badge must agree;
 # tests/test_supported_snap_versions.py enforces that. Their outputs differ, so
-# products are never mixed (docs/design/snap-versions.md).
+# products are never mixed (design/snap-versions.md).
 SUPPORTED_SNAP_VERSIONS: Final[tuple[tuple[int, int], ...]] = ((13, 0), (14, 0))
 
 
@@ -479,7 +479,7 @@ def _normalize_nodata(dataset: rasterio.io.DatasetWriter, nodata: float) -> int:
 
     Terrain-Correction leaves exact zeros in edge tiles over DEM voids, a SNAP
     bug: drop this once SNAP writes its fill back. Safe only after the graph's
-    no-data band maths has run. See docs/design/nodata.md.
+    no-data band maths has run. See design/nodata.md.
     """
     replaced = 0
     for _, window in dataset.block_windows(1):

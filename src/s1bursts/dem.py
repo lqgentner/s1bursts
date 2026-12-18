@@ -382,7 +382,7 @@ def _prepare(
                 ),
                 dtype=output_dtype.name,
                 driver="GTiff",
-                # Not padded to whole tiles; see docs/design/snap-versions.md.
+                # Not padded to whole tiles; see design/snap-versions.md.
                 tiled=True,
                 blockxsize=512,
                 blockysize=512,
