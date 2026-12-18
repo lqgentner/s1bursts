@@ -27,6 +27,7 @@ This file is loaded into every agent session, so each line costs context. A shor
 | Composite input checks, skipping existing products | `design/composites.md` |
 | LRW method, weights and quality layers | `resolution_weighter.py` module docstring, `docs/user_guide/15-resolution-weighting.qmd` |
 | Burst-edge trim and overlap seams | `design/burst-overlaps.md` |
+| Misplaced last geolocation grid row (IPF 003.10) | `design/geolocation-grid.md` |
 | Interferograms, stitching and seam phase | `design/interferograms.md` |
 | Error classes and which ones stop a batch | `errors.py` module docstring |
 | Validation against OPERA and HyP3 | `tests/fixtures/REFERENCE.md` |

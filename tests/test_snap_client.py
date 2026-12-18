@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import errno
+import io
 import logging
 import os
 from pathlib import Path
@@ -1993,6 +1994,49 @@ class TestStageSlc:
 
         assert staged == work / "S1_SLC_remote.zip"
         assert staged.read_bytes() == b"remote burst"
+
+    @staticmethod
+    def _misplaced_burst() -> bytes:
+        """Return a burst zip whose last geolocation grid row is misplaced."""
+        fixture = Path(__file__).parent / "fixtures" / "geolocation"
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as zf:
+            zf.writestr(
+                "S1_SLC.SAFE/annotation/s1b-iw2-slc-vv.xml",
+                (fixture / "ipf310_misplaced_last_row.xml").read_bytes(),
+            )
+        return buffer.getvalue()
+
+    def test_a_local_slc_with_a_misplaced_grid_row_is_staged_repaired(
+        self, client: SNAPClient, tmp_path: Path
+    ) -> None:
+        local = tmp_path / "S1_SLC_local.zip"
+        local.write_bytes(self._misplaced_burst())
+        cast("MagicMock", client.manager).get_slc_path.return_value = local
+        work = tmp_path / "work"
+        work.mkdir()
+
+        staged = client._stage_slc(_make_burst("2019-07-05"), work)
+
+        assert staged == work / "repaired" / "S1_SLC_local.zip"
+        assert local.read_bytes() == self._misplaced_burst()
+
+    def test_a_remote_slc_with_a_misplaced_grid_row_is_staged_repaired(
+        self, client: SNAPClient, tmp_path: Path
+    ) -> None:
+        remote = UPath("memory://slcs/S1_SLC_misplaced.zip")
+        remote.parent.mkdir(parents=True, exist_ok=True)
+        remote.write_bytes(self._misplaced_burst())
+        cast("MagicMock", client.manager).get_slc_path.return_value = remote
+        work = tmp_path / "work"
+        work.mkdir()
+
+        staged = client._stage_slc(_make_burst("2019-07-05"), work)
+
+        assert staged == work / "repaired" / "S1_SLC_misplaced.zip"
+        # Only the repaired copy is kept, not the download beside it.
+        assert not (work / "S1_SLC_misplaced.zip").exists()
+        assert remote.read_bytes() == self._misplaced_burst()
 
 
 class TestTimeout:
