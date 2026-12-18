@@ -177,8 +177,18 @@ def repair_burst_zip(src: Path, dst: Path) -> bool:
             _write_patched(zin, dst, patched)
             ipf = _ipf_version(zin)
     # A damaged or malformed SLC fails in SNAP as well, which reports it for
-    # this burst alone; failing here would stop the whole batch.
-    except (zipfile.BadZipFile, zlib.error, EOFError, etree.XMLSyntaxError, ValueError) as err:
+    # this burst alone; failing here would stop the whole batch. zipfile raises
+    # NotImplementedError for an unsupported compression method and
+    # RuntimeError for a member flagged as encrypted.
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        EOFError,
+        etree.XMLSyntaxError,
+        ValueError,
+        NotImplementedError,
+        RuntimeError,
+    ) as err:
         dst.unlink(missing_ok=True)
         logger.warning(
             "%s: cannot check its geolocation grid (%s); it is processed as stored", src.name, err

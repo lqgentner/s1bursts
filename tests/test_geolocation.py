@@ -288,6 +288,37 @@ class TestRepairBurstZip:
         assert not dst.exists()
         assert "cannot check its geolocation grid" in caplog.text
 
+    @pytest.mark.parametrize(
+        ("offset", "value"),
+        [
+            pytest.param(10, 9, id="unsupported compression method"),
+            pytest.param(8, 1, id="encrypted flag"),
+        ],
+    )
+    def test_a_member_zipfile_cannot_open_is_left_to_snap_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, offset: int, value: int
+    ) -> None:
+        """Regression: zipfile's NotImplementedError and RuntimeError stopped the batch."""
+        src = tmp_path / "burst.zip"
+        measurement = f"{_SAFE}/measurement/s1b-iw2-slc-vv.tiff"
+        with zipfile.ZipFile(src, "w") as zf:
+            zf.writestr(_ANNOTATION, _MISPLACED.read_bytes())
+            zf.writestr(measurement, b"measurement samples")
+        # Rewrite the measurement's central directory entry, whose file name
+        # starts 46 bytes after the entry and occurs last in the zip.
+        data = bytearray(src.read_bytes())
+        entry = data.rindex(measurement.encode()) - 46
+        assert data[entry : entry + 4] == b"PK\x01\x02"
+        data[entry + offset : entry + offset + 2] = value.to_bytes(2, "little")
+        src.write_bytes(bytes(data))
+        dst = tmp_path / "repaired" / "burst.zip"
+
+        with caplog.at_level(logging.WARNING, logger="s1bursts._geolocation"):
+            assert not repair_burst_zip(src, dst)
+
+        assert not dst.exists()
+        assert "cannot check its geolocation grid" in caplog.text
+
 
 def test_a_grid_point_missing_a_field_is_refused() -> None:
     root = _root(_MISPLACED)
