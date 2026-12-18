@@ -27,6 +27,7 @@ import rasterio
 from rasterio.errors import RasterioError
 
 from s1bursts import product_tags
+from s1bursts._geolocation import repair_burst_zip
 from s1bursts.config import get_settings, warn_if_tmpdir_unusable
 from s1bursts.errors import (
     BurstError,
@@ -725,15 +726,24 @@ class SNAPClient:
         """Return a local path to ``burst``'s SLC, downloading if remote.
 
         ``UPath("/local/path")`` is a ``Path`` subclass, so the ``isinstance``
-        check cleanly separates already-local sources from remote ones.
+        check cleanly separates already-local sources from remote ones. An SLC
+        whose last geolocation grid row is misplaced is staged as a repaired
+        copy; the stored SLC stays as CDSE delivered it.
         """
         remote = self.manager.get_slc_path(burst)
         if isinstance(remote, Path):
-            return remote
-        local = tmp_dir / remote.name
-        with remote.open("rb") as src, local.open("wb") as dst:
-            shutil.copyfileobj(src, dst)
-        return local
+            local = remote
+        else:
+            local = tmp_dir / remote.name
+            with remote.open("rb") as src, local.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+        # In a subdirectory, so the copy keeps the SLC's name next to a download.
+        repaired = tmp_dir / "repaired" / remote.name
+        if not repair_burst_zip(local, repaired):
+            return local
+        if local is not remote:
+            local.unlink()
+        return repaired
 
     def _finalize_product(
         self,
