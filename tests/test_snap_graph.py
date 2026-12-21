@@ -1,7 +1,7 @@
 """Tests for ``s1bursts.snap_graph`` — dynamic SNAP graph generation."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from xml.etree.ElementTree import canonicalize
 
 from lxml.etree import fromstring, tostring
@@ -13,6 +13,7 @@ from s1bursts.snap_graph import (
     BackscatterConfig,
     CoherenceConfig,
     CoregisteredConfig,
+    DEMResamplingMethod,
     GeocodingConfig,
     GTCConfig,
     InterferogramConfig,
@@ -618,14 +619,25 @@ class TestGeocodingValidation:
             # pyrefly: ignore [bad-argument-type]
             config_cls(img_resampling=method)
 
-    def test_dem_resampling_additionally_accepts_delaunay(self) -> None:
-        """SNAP offers Delaunay interpolation for the DEM but not for the image."""
-        config = RTCConfig(dem_resampling="DELAUNAY_INTERPOLATION")
-
-        assert "DELAUNAY_INTERPOLATION" in config.to_xml()
-        with pytest.raises(ValidationError):
+    @pytest.mark.parametrize(
+        "config_cls", [RTCConfig, GTCConfig, CoherenceConfig, InterferogramConfig]
+    )
+    def test_refuses_delaunay_dem_resampling(self, config_cls: type[GeocodingConfig]) -> None:
+        """Regression: SNAP failed on Delaunay or silently used bilinear instead."""
+        with pytest.raises(
+            ValidationError, match="dem_resampling DELAUNAY_INTERPOLATION is not supported"
+        ):
+            # DELAUNAY_INTERPOLATION is not a DEMResamplingMethod.
             # pyrefly: ignore [bad-argument-type]
-            RTCConfig(img_resampling="DELAUNAY_INTERPOLATION")
+            config_cls(dem_resampling="DELAUNAY_INTERPOLATION")
+
+    @pytest.mark.parametrize("method", get_args(DEMResamplingMethod))
+    def test_accepts_every_supported_dem_resampling_method(self, method: str) -> None:
+        # `method` is parametrized as a plain str.
+        # pyrefly: ignore [bad-argument-type]
+        config = RTCConfig(dem_resampling=method)
+
+        assert f"<demResamplingMethod>{method}</demResamplingMethod>" in config.to_xml()
 
     def test_accepts_a_fine_grid_spacing(self) -> None:
         assert CoherenceConfig(grid_spacing=0.5).grid_spacing == 0.5

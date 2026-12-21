@@ -943,9 +943,8 @@ DEMResamplingMethod = Literal[
     "BISINC_11_POINT_INTERPOLATION",
     "BISINC_21_POINT_INTERPOLATION",
     "BICUBIC_INTERPOLATION",
-    "DELAUNAY_INTERPOLATION",
 ]
-"""Resampling methods SNAP accepts for the DEM, which adds Delaunay interpolation."""
+"""Resampling methods supported for the DEM."""
 
 
 class GeocodingConfig(BaseModel):
@@ -1027,6 +1026,23 @@ class GeocodingConfig(BaseModel):
                 "no-data marker into every pixel next to missing data, which gives those "
                 "pixels values far outside the data range. Use BILINEAR_INTERPOLATION "
                 "or NEAREST_NEIGHBOUR."
+            )
+            raise ValueError(msg)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_delaunay_dem_resampling(cls, data: object) -> object:
+        """Explain why Delaunay interpolation of the DEM is refused."""
+        # SNAP 13 and 14 list Delaunay for the DEM but do not implement it:
+        # DEMFactory.getLocalDEM has the Delaunay branch commented out.
+        v = data.get("dem_resampling") if isinstance(data, dict) else None
+        if v == "DELAUNAY_INTERPOLATION":
+            msg = (
+                "dem_resampling DELAUNAY_INTERPOLATION is not supported: SNAP does not "
+                "implement it. Terrain-Flattening and an external DEM file reject it, and "
+                "a built-in DEM falls back to bilinear interpolation. Use "
+                "BILINEAR_INTERPOLATION."
             )
             raise ValueError(msg)
         return data
