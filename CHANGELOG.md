@@ -54,6 +54,10 @@ s1bursts can now produce interferograms.
 
 ### Fixed
 
+- `dem_resampling="DELAUNAY_INTERPOLATION"` is refused when a config is
+  built, and `DEMResamplingMethod` no longer lists it, because SNAP does not
+  implement it. Before, the run failed in SNAP for RTC and for an external DEM
+  file, and with a built-in DEM, SNAP used bilinear interpolation.
 - Products from IPF 003.10 acquisitions (2019-06-26 to 2020-01-29) could
   lack the last 5 km of a burst along track, about a quarter of its area,
   because ESA's annotation misplaces the burst's end by about 20 km. This hit
