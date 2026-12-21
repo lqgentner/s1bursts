@@ -1,7 +1,7 @@
 """Tests for ``s1bursts.snap_graph`` — dynamic SNAP graph generation."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from xml.etree.ElementTree import canonicalize
 
 from lxml.etree import fromstring, tostring
@@ -13,6 +13,7 @@ from s1bursts.snap_graph import (
     BackscatterConfig,
     CoherenceConfig,
     CoregisteredConfig,
+    DEMResamplingMethod,
     GeocodingConfig,
     GTCConfig,
     InterferogramConfig,
@@ -626,21 +627,11 @@ class TestGeocodingValidation:
         with pytest.raises(
             ValidationError, match="dem_resampling DELAUNAY_INTERPOLATION is not supported"
         ):
+            # DELAUNAY_INTERPOLATION is not a DEMResamplingMethod.
             # pyrefly: ignore [bad-argument-type]
             config_cls(dem_resampling="DELAUNAY_INTERPOLATION")
 
-    @pytest.mark.parametrize(
-        "method",
-        [
-            "NEAREST_NEIGHBOUR",
-            "BILINEAR_INTERPOLATION",
-            "CUBIC_CONVOLUTION",
-            "BISINC_5_POINT_INTERPOLATION",
-            "BISINC_11_POINT_INTERPOLATION",
-            "BISINC_21_POINT_INTERPOLATION",
-            "BICUBIC_INTERPOLATION",
-        ],
-    )
+    @pytest.mark.parametrize("method", get_args(DEMResamplingMethod))
     def test_accepts_every_supported_dem_resampling_method(self, method: str) -> None:
         # `method` is parametrized as a plain str.
         # pyrefly: ignore [bad-argument-type]

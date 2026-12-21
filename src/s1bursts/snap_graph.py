@@ -944,7 +944,7 @@ DEMResamplingMethod = Literal[
     "BISINC_21_POINT_INTERPOLATION",
     "BICUBIC_INTERPOLATION",
 ]
-"""Resampling methods supported for the DEM during terrain correction."""
+"""Resampling methods supported for the DEM."""
 
 
 class GeocodingConfig(BaseModel):
