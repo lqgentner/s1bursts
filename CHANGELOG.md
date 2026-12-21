@@ -63,7 +63,7 @@ s1bursts can now produce interferograms.
   because ESA's annotation misplaces the burst's end. This hits the last burst
   of most slices, so composites of that period have strips with fewer
   observations along slice boundaries. ESA fixed the annotation in
-  [IPF 003.20](https://sar-mpc.eu/processor/ipf/) and has no plan to reprocess
+  [IPF 003.20](https://sar-mpc.eu/processor/ipf/) but has not reprocessed
   affected products. Processing now corrects the annotation in a
   temporary copy, and stored SLCs stay unchanged. The skip check cannot
   recognize affected products: recreate those of that period with
