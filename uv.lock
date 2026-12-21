@@ -320,7 +320,7 @@ wheels = [
 
 [[package]]
 name = "asf-search"
-version = "14.1.1"
+version = "14.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dateparser" },
@@ -331,9 +331,9 @@ dependencies = [
     { name = "shapely" },
     { name = "tenacity" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/34/66/9407db30e6eefda62dfd8356f5530e3131aa2c4a493cfbe37f4320ecc11e/asf_search-14.1.1.tar.gz", hash = "sha256:5ef8d3e28b18bcef83c70f2780adddd139f481c6cfaeab98ae8919ead1086a05", size = 1518916, upload-time = "2026-11-24T19:35:15.998Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e0/7b/82f0030d5920095dd8b03e8ce900455c751a390239f52f0edde0dc7a48a0/asf_search-14.1.2.tar.gz", hash = "sha256:d4fa2c0827485da240b6f8a35a26f2def8c84681d21fff41460184790cdd1b51", size = 1519083, upload-time = "2026-12-14T19:19:06.404Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e1/7d/ca62d93c23d3f52807d4ab38a2aa105b83173775d26c30407224b7cb37ea/asf_search-14.1.1-py3-none-any.whl", hash = "sha256:c5d2aebd2271c2d343c641e729b06616032ab2a3e43f7b3bea68ddeadeefd5ed", size = 133571, upload-time = "2026-11-24T19:35:14.316Z" },
+    { url = "https://files.pythonhosted.org/packages/04/a2/7468869329c9dc4f2454bea754878f0504820731fa966e0ee4155acf1220/asf_search-14.1.2-py3-none-any.whl", hash = "sha256:a7059e08dbbebc3faae9ce56e9b6786d31095348aca80bfc565839d8e47f3265", size = 133576, upload-time = "2026-12-14T19:19:05.236Z" },
 ]
 
 [[package]]
