@@ -62,9 +62,9 @@ s1bursts can now produce interferograms.
   lack the last 5 km of a burst along track (about a quarter of its area)
   because ESA's annotation misplaces the burst's end. This hits the last burst
   of most slices, so composites of that period have strips with fewer
-  observations along slice boundaries. ESA fixed the annotation in IPF 003.20
-  ([IPF versions](https://sar-mpc.eu/processor/ipf/)) and has no plan to
-  reprocess affected products. Processing now corrects the annotation in a
+  observations along slice boundaries. ESA fixed the annotation in
+  [IPF 003.20](https://sar-mpc.eu/processor/ipf/) and has no plan to reprocess
+  affected products. Processing now corrects the annotation in a
   temporary copy, and stored SLCs stay unchanged. The skip check cannot
   recognize affected products: recreate those of that period with
   `overwrite=True` if their `PIPELINE_SOFTWARE_VERSION` is s1bursts 0.9.1 or
