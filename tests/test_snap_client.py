@@ -1809,11 +1809,13 @@ class TestStageSlc:
         """Return a burst zip whose last geolocation grid row is misplaced."""
         fixture = Path(__file__).parent / "fixtures" / "geolocation"
         buffer = io.BytesIO()
+        # A fixed timestamp keeps the bytes equal across calls; writestr with a
+        # bare name stamps the current time, which changes every two seconds.
+        entry = zipfile.ZipInfo(
+            "S1_SLC.SAFE/annotation/s1b-iw2-slc-vv.xml", date_time=(2019, 7, 5, 0, 0, 0)
+        )
         with zipfile.ZipFile(buffer, "w") as zf:
-            zf.writestr(
-                "S1_SLC.SAFE/annotation/s1b-iw2-slc-vv.xml",
-                (fixture / "ipf310_misplaced_last_row.xml").read_bytes(),
-            )
+            zf.writestr(entry, (fixture / "ipf310_misplaced_last_row.xml").read_bytes())
         return buffer.getvalue()
 
     def test_a_local_slc_with_a_misplaced_grid_row_is_staged_repaired(

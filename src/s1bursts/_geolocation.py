@@ -3,10 +3,12 @@
 Products of IPF 003.10 often give the last row of the geolocation grid a
 latitude and longitude about 20 km along track from where its azimuth time,
 slant range time and height place it. SNAP interpolates the scene extent from
-the grid, so the last burst of such a slice loses its last kilometres.
-``docs/design/geolocation-grid.md`` describes the defect, how it was measured,
-and why the row is recomputed from the orbit rather than dropped or
-extrapolated.
+the grid, so the last burst of such a slice loses its last kilometres. IPF
+003.20, in operation since 2020-01-29, fixed the annotation (see its release
+notes at https://sar-mpc.eu/processor/ipf/), but older products have not been
+reprocessed. ``docs/design/geolocation-grid.md`` describes the defect, how it
+was measured, and why the row is recomputed from the orbit rather than dropped
+or extrapolated.
 """
 
 from __future__ import annotations
