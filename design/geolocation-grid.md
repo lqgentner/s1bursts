@@ -4,13 +4,15 @@
 
 ## The defect
 
-Products of IPF 003.10 (in operation 2019-06-26 to 2020-01-29) often annotate the last row of the geolocation grid (line `numberOfLines - 1` of the slice) with a latitude and longitude 18 to 22 km along track from its true position. The row's azimuth time, slant range time and height are correct: its slant range times match the row before it to within 3e-11 s, and its azimuth time follows the line timing. Only the position is wrong, by about twice the spacing of the rows before it. No ESA document describes the defect, and the IPF source is not public.
+Products of IPF 003.10 (in operation 2019-06-26 to 2020-01-29) often annotate the last row of the geolocation grid (line `numberOfLines - 1` of the slice) with a latitude and longitude 18 to 22 km along track from its true position. The row's azimuth time, slant range time and height are correct: its slant range times match the row before it to within 3e-11 s, and its azimuth time follows the line timing. Only the position is wrong, by about twice the spacing of the rows before it.
+
+SAR-MPC confirmed in December 2026, in a reply through CDSE support, that the defect is known and that IPF 003.20 fixed it. The reply calls it an issue of IPF versions "before 003.10", which from its other dates means before 003.20. According to the reply, the change record for 003.20 updates the geolocation grid without changing focusing or timing: it gives each ground control point its own height, and in SLC products it corrects the latitude, longitude and height of each point to agree with its slant range and azimuth time. The first change is why earlier versions keep the height constant along a row (see below). The record is not published, but the [SAR-MPC IPF version history](https://sar-mpc.eu/processor/ipf/) gives the dates each version was in operation. According to SAR-MPC, any product processed before IPF 003.20 went into operation on 2020-01-29 may be affected, and there is no plan to reprocess them.
 
 A CDSE burst keeps every point of its parent's grid, with the line numbers shifted to the burst. Every burst of an affected slice therefore carries the misplaced row, but only for the last burst of the slice is it inside the burst. SNAP interpolates the scene's map extent from the grid, so it maps that burst's last lines to a position about 20 km too far along track. Terrain-Correction then loses the last 5 km of the burst, about a quarter of its area. A composite shows a strip with fewer observations along every slice boundary.
 
 ## How often it occurs
 
-IPF 003.10 and 003.20 slices at eight sites covered both hemispheres, the equator, 78° N, both sides of the antimeridian, IW and EW, and the polarizations VV, VH, HH and HV. The last row was misplaced in IW2 and IW3 of every IPF 003.10 slice but one, and in IW1 of one. It was never misplaced in the EW slice, or in any slice of IPF 003.20. A slice of IPF 003.10 can be clean in every swath. The IPF version therefore cannot decide, and every burst is checked instead.
+IPF 003.10 and 003.20 slices at eight sites covered both hemispheres, the equator, 78° N, both sides of the antimeridian, IW and EW, and the polarizations VV, VH, HH and HV. The last row was misplaced in IW2 and IW3 of every IPF 003.10 slice but one, and in IW1 of one. It was never misplaced in the EW slice, or in any slice of IPF 003.20. A slice of IPF 003.10 can be clean in every swath, and SAR-MPC does not rule out earlier versions, although no IPF 002.91 slice in the sample was affected. The IPF version therefore cannot decide, and every burst is checked instead.
 
 ## Check and repair
 
@@ -28,7 +30,7 @@ An SLC whose annotation cannot be read or whose zip is damaged is staged as stor
 
 - **Dropping the row.** The last burst of a slice would keep no grid row after its first line, so SNAP would extrapolate its whole extent. Not tried.
 - **Extrapolating from the two rows before.** This misses by up to 2.2 km in steep terrain, where the rows' heights differ. At a mid-swath point of burst 168 359501 IW2, the orbit solution lies 0.35 km from where the IPF 003.30 annotation of 2020 puts the burst's end, and extrapolation 2.3 km.
-- **Repairing by IPF version.** It would repair slices that are correct, and the check is cheap enough to run on all.
+- **Repairing by IPF version.** It would repair slices that are correct and could miss affected versions before 003.10, and the check is cheap enough to run on all.
 
 ## Effect on the products
 
