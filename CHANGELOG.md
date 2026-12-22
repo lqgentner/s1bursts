@@ -8,6 +8,23 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-22
+
+Some bursts acquired between late June 2019 and January 2020 no longer miss a
+quarter of their coverage.
+
+### Fixed
+
+- Some products from IPF 003.10 acquisitions (2019-06-26 to 2020-01-29) missed
+  about a quarter of their coverage, because ESA's annotation misplaces the end
+  of the burst. This affects the last burst of most Sentinel-1 products, so
+  composites of that period have strips with fewer observations. ESA fixed the
+  annotation in [IPF 003.20](https://sar-mpc.eu/processor/ipf/) but has not
+  reprocessed older data. Processing now corrects the annotation in a temporary
+  copy, and stored SLCs stay unchanged. The skip check cannot recognize affected
+  products: recreate those of that period with `overwrite=True` if their
+  `PIPELINE_SOFTWARE_VERSION` is s1bursts 0.9.1 or earlier.
+
 ## [0.9.1] - 2026-12-15
 
 A search that matches no burst returns an empty collection, and empty
