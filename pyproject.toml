@@ -76,7 +76,7 @@ dev = [
     "ruff>=0.16",
     "types-geopandas>=1.1",
     # Exact pin, so the prose check reports the same alerts locally and in CI.
-    "vale==3.29.0.0",
+    "vale==3.31.0.0",
 ]
 # Scientific cross-validation against OPERA RTC-S1 and ASF HyP3. Kept out of
 # `dev` because it is only needed to run `pytest -m validation` or regenerate
@@ -89,7 +89,7 @@ validation = [
 # exactly so local and CI builds render alike.
 docs = [
     "great-docs[svg]>=0.18",
-    "quarto-cli==1.11.9",
+    "quarto-cli==1.11.10",
     "matplotlib>=3.11.2",
     "pyarrow>=26.0.0",
     "python-dotenv>=1.2.2",
