@@ -31,12 +31,13 @@ coherence on the MGRS grid with local resolution weighting.
 - **Process** to terrain-corrected backscatter, interferometric coherence and
   geocoded interferograms, with SNAP processing graphs built from Python
   arguments
+- **Composite** many acquisitions onto the 10 km MGRS grid with
+  [local resolution weighting](https://lqgentner.github.io/s1bursts/user-guide/martigny-composite.html),
+  which favors the acquisitions with the highest spatial resolution at each
+  pixel
 - **Stitch** the interferograms of neighboring bursts into one
   [map of wrapped phase](https://lqgentner.github.io/s1bursts/user-guide/etna-interferogram.html),
-  correcting the phase steps between bursts (experimental)
-- **Composite** many acquisitions onto the 10 km MGRS grid with local resolution
-  weighting, which favors the acquisitions with the highest spatial
-  resolution at each pixel
+  correcting the phase steps between bursts
 - **Store** everything on local disk or S3
 
 ## Installation

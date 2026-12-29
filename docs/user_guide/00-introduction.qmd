@@ -29,7 +29,7 @@ by day and night and through clouds. s1bursts creates three products from it:
 - **Interferograms** record the phase difference between two acquisitions of the
   same place. It reveals ground movement toward or away from the satellite, but
   also contains atmospheric effects. Use them to map the deformation from an
-  earthquake or a volcano. They are experimental, and the phase is wrapped.
+  earthquake or a volcano. The phase is wrapped.
 
 Backscatter and coherence can then be combined into composites of many
 acquisitions. [Products and bands](products.qmd) describes every product in

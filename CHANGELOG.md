@@ -10,8 +10,8 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 ## [0.10.0] - 2026-12-29
 
-s1bursts can now create interferograms and stitch them across bursts. They are
-experimental, and their phase is wrapped.
+s1bursts can now create interferograms and stitch them across bursts. Their
+phase is wrapped.
 
 ### Added
 
