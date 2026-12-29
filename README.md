@@ -20,19 +20,24 @@ s1bursts makes Sentinel-1 synthetic aperture radar (SAR) data easy to use from
 Python. It searches and downloads the data from the
 [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/) (CDSE),
 processes it with [ESA SNAP](https://step.esa.int/main/toolboxes/snap/) into
-backscatter and coherence, and composites them on the MGRS grid with local
-resolution weighting.
+backscatter, coherence and interferograms, and composites backscatter and
+coherence on the MGRS grid with local resolution weighting.
 
 ## Features
 
 - **Search** the CDSE catalog by area, time window, polarization, orbit and more
 - **Download** single bursts, with automatic fallback between CDSE's burst
   service and its S3 storage
-- **Process** to terrain-corrected backscatter and interferometric coherence,
-  with SNAP processing graphs built from Python arguments
-- **Composite** many acquisitions onto the 10 km MGRS grid with local resolution
-  weighting, which favors the acquisitions with the highest spatial
-  resolution at each pixel
+- **Process** to terrain-corrected backscatter, interferometric coherence and
+  geocoded interferograms, with SNAP processing graphs built from Python
+  arguments
+- **Composite** many acquisitions onto the 10 km MGRS grid with
+  [local resolution weighting](https://lqgentner.github.io/s1bursts/user-guide/martigny-composite.html),
+  which favors the acquisitions with the highest spatial resolution at each
+  pixel
+- **Stitch** the interferograms of neighboring bursts into one
+  [map of wrapped phase](https://lqgentner.github.io/s1bursts/user-guide/etna-interferogram.html),
+  correcting the phase steps between bursts
 - **Store** everything on local disk or S3
 
 ## Installation

@@ -12,8 +12,7 @@ the volcano two days before the eruption and four days after it, so the
 phase difference between the two acquisitions records how far the ground moved.
 
 ::: {.callout-note}
-- Interferograms are experimental in s1bursts.
-- The phase is wrapped. s1bursts doesn't unwrap it.
+The phase is wrapped. s1bursts doesn't unwrap it.
 :::
 
 ```{python}
