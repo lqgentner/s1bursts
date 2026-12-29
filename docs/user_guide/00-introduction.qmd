@@ -9,15 +9,15 @@ s1bursts makes Sentinel-1 synthetic aperture radar (SAR) data easy to use from
 Python. It searches and downloads single-look complex (SLC) data from the
 [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/) (CDSE),
 processes it with [ESA SNAP](https://step.esa.int/main/toolboxes/snap/) into
-backscatter and coherence, and combines the results into composites on a fixed
-grid. SLC is the Sentinel-1 product that keeps the phase of the radar signal,
-which coherence needs. Other products, such as ground range detected (GRD)
-scenes, are not supported.
+backscatter, coherence and interferograms, and combines backscatter and
+coherence into composites on a fixed grid. SLC is the Sentinel-1 product that
+keeps the phase of the radar signal, which coherence and interferograms need.
+Other products, such as ground range detected (GRD) scenes, are not supported.
 
 ## Products
 
 Sentinel-1's radar sends microwave pulses to the ground and records their echo,
-by day and night and through clouds. s1bursts creates two products from it:
+by day and night and through clouds. s1bursts creates three products from it:
 
 - **Backscatter** is how much of the pulse returns to the satellite. It depends
   on the roughness, moisture and structure of the surface. Wet snow, for
@@ -26,6 +26,10 @@ by day and night and through clouds. s1bursts creates two products from it:
 - **Coherence** compares two acquisitions of the same place, from 0 (unrelated)
   to 1 (unchanged). It drops where the surface melted, moved, grew or was
   disturbed between the two dates. Use it to detect change.
+- **Interferograms** record the phase difference between two acquisitions of the
+  same place. It reveals ground movement toward or away from the satellite, but
+  also contains atmospheric effects. Use them to map the deformation from an
+  earthquake or a volcano. They are experimental, and the phase is wrapped.
 
 Backscatter and coherence can then be combined into composites of many
 acquisitions. [Products and bands](products.qmd) describes every product in

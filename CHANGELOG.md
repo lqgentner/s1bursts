@@ -8,60 +8,43 @@ While the project is pre-1.0 (`0.x`), minor releases may contain breaking change
 
 ## [Unreleased]
 
-s1bursts can now produce interferograms.
+## [0.10.0] - 2026-12-29
+
+s1bursts can now create interferograms and stitch them across bursts. They are
+experimental, and their phase is wrapped.
 
 ### Added
 
-- `BurstProcessor.create_interferograms()` and `InterferogramConfig` make a
+- `BurstProcessor.create_interferograms()` and `InterferogramConfig` create a
   geocoded interferogram per burst pair, with the bands `ifg_real`, `ifg_imag`
-  and `coherence`.
-- `stitch_interferograms()` joins the per-burst interferograms of one relative
-  orbit, polarization and pair into a `StitchedInterferogram`, a mosaic on the
-  bursts' own grid with the wrapped `phase` in radians and the `coherence`.
-  Bursts are mosaicked at the midline of each burst overlap. By default, the
-  phase step at the burst seams is removed with Enhanced Spectral Diversity,
-  which estimates the azimuth misregistration of the pair from the phase of
-  the burst overlaps in map geometry and corrects every burst before joining
-  them.
-- `CoherenceConfig(multilook=...)` averages the coherence over looks after
-  estimation, as `InterferogramConfig(multilook=...)` does for an
-  interferogram. The default, `None`, leaves coherence products unchanged.
-- `create_interferograms()` warns under SNAP 14.0.0 to 14.0.2, which fail to
-  apply the precise orbit, leading to a phase error.
+  and `coherence`. SNAP 14.0.0 to 14.0.2 do not apply the precise orbit, which
+  makes the phase wrong, so the method warns under these versions. Use SNAP 13
+  instead.
+- `stitch_interferograms()` joins the interferograms of one relative orbit,
+  polarization and pair into a `StitchedInterferogram` with the bands `phase`
+  and `coherence`. By default, it corrects the phase steps between bursts with
+  Enhanced Spectral Diversity.
+- `CoherenceConfig(multilook=...)` averages the coherence over looks, as
+  `RTCConfig` and `GTCConfig` already do for backscatter. It is off by default.
 
 ### Changed
 
 - **Breaking:** the `compose_*` methods of `ResolutionWeighter` raise
-  `TypeError` for a product of another type than the one they composite,
-  subclasses included. Before, `compose_rtc_lrw()` composited GTC products as
-  if they were RTC, and `compose_coherence_by_pass()` read band 1 of an
-  interferogram as coherence. Pass each method its own product type:
-  `RTCProduct` to `compose_rtc_lrw()` and `compose_rtc_by_pass()`,
-  `GTCProduct` to `compose_gtc_by_pass()`, and `CoherenceProduct` to the
-  coherence composers.
-
-  ```python
-  # Before: GTC products were composited as if they were RTC
-  weighter.compose_rtc_lrw(gtc_products, geobox)
-  # After
-  weighter.compose_gtc_by_pass(gtc_products, geobox)
-  ```
-- The warning `SNAPConfig` logs for an undetermined SNAP version no longer
-  names a product type.
-- Accepts freezebase 0.14 (`freezebase[s3]>=0.11,<0.15`). With it, an output over
-  about 2 GB uncompressed is a BigTIFF; `"bigtiff": "NO"` in the rasterio profile
-  keeps a classic TIFF.
+  `TypeError` for products of another type than the one they composite. Before,
+  `compose_rtc_by_pass()` accepted GTC products and labeled the result as RTC,
+  and `compose_gtc_by_pass()` did the reverse. Pass `RTCProduct` objects to the
+  former and `GTCProduct` objects to the latter.
+- Accepts freezebase 0.14 (`freezebase[s3]>=0.11,<0.15`), which writes outputs
+  over about 2 GB uncompressed as BigTIFF. Set `"bigtiff": "NO"` in the rasterio
+  profile to keep a classic TIFF.
 
 ### Fixed
 
-- `dem_resampling="DELAUNAY_INTERPOLATION"` is refused when a config is
-  built, and `DEMResamplingMethod` no longer lists it, because SNAP does not
-  implement it. Before, the run failed in SNAP for RTC and for an external DEM
-  file, and with a built-in DEM, SNAP used bilinear interpolation.
-- Parallel SNAP workers could leave the `rasterio` logger at `ERROR` for the
-  rest of the process, hiding its warnings. Each worker raises the level while
-  it reads SNAP's output, and two overlapping workers could restore it in the
-  wrong order.
+- Configs refuse `dem_resampling="DELAUNAY_INTERPOLATION"`, which SNAP lists but
+  does not implement. Before, processing failed in SNAP or silently used
+  bilinear interpolation.
+- Parallel SNAP workers no longer leave the `rasterio` logger at `ERROR`, which
+  hid its warnings for the rest of the process.
 
 ## [0.9.2] - 2026-12-22
 
